@@ -1,16 +1,59 @@
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
-import { ArrowUp, Globe, ImagePlus, Mic, MicOff, Paperclip, Square, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { AlertCircle, ArrowUp, Globe, ImagePlus, Loader2, Mic, Paperclip, Square, X } from 'lucide-react';
 import type { FeatureFlags } from '../types/api';
 
-interface SpeechRecognitionInstance {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
+type VoiceCaptureState = 'idle' | 'requesting' | 'recording' | 'transcribing';
+
+function formatRecordingDuration(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function pickAudioMimeType(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return '';
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+  ];
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+}
+
+function extensionFromMimeType(mimeType: string): string {
+  const lower = mimeType.toLowerCase();
+  if (lower.includes('mp4') || lower.includes('m4a')) return 'm4a';
+  if (lower.includes('ogg')) return 'ogg';
+  if (lower.includes('wav')) return 'wav';
+  if (lower.includes('mpeg') || lower.includes('mp3')) return 'mp3';
+  if (lower.includes('flac')) return 'flac';
+  return 'webm';
+}
+
+function describeMicrophoneError(err: unknown): string {
+  if (err && typeof err === 'object' && 'name' in err) {
+    const name = String((err as { name?: unknown }).name || '');
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      return 'Microphone permission was denied. Allow microphone access in your browser site settings and try again.';
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      return 'No microphone was found. Connect an audio input device or check your sound settings.';
+    }
+    if (name === 'NotReadableError' || name === 'TrackStartError') {
+      return 'Your microphone is currently in use by another app or unavailable.';
+    }
+    if (name === 'SecurityError') {
+      return 'Microphone recording requires a secure (HTTPS) connection.';
+    }
+  }
+  if (err instanceof Error && err.message) {
+    return err.message;
+  }
+  return 'Unable to access the microphone.';
 }
 
 interface ComposerProps {
@@ -29,6 +72,7 @@ interface ComposerProps {
   models?: string[];
   selectedModel?: string;
   onSelectModel?: (model: string) => void;
+  onTranscribeVoice?: (audioBlob: Blob, filename: string, signal: AbortSignal) => Promise<string>;
 }
 
 export function Composer({
@@ -47,20 +91,75 @@ export function Composer({
   models,
   selectedModel,
   onSelectModel,
+  onTranscribeVoice,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
-  const [listening, setListening] = useState(false);
 
-  const speechCtor =
-    typeof window !== 'undefined'
-      ? ((window as unknown as Record<string, unknown>).SpeechRecognition ||
-          (window as unknown as Record<string, unknown>).webkitSpeechRecognition)
-      : undefined;
-  const voiceSupported = Boolean(features.voice && typeof speechCtor === 'function');
+  const [voiceState, setVoiceState] = useState<VoiceCaptureState>('idle');
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+
+  const mountedRef = useRef(true);
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onTranscribeVoiceRef = useRef(onTranscribeVoice);
+  onTranscribeVoiceRef.current = onTranscribeVoice;
+
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordingIntentRef = useRef<'transcribe' | 'cancel' | null>(null);
+  const requestCancelledRef = useRef(false);
+  const transcribeAbortRef = useRef<AbortController | null>(null);
+
+  const clearRecordingTimer = useCallback(() => {
+    if (recordingTimerRef.current !== null) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+  }, []);
+
+  const stopMediaTracks = useCallback(() => {
+    const stream = mediaStreamRef.current;
+    if (!stream) return;
+    for (const track of stream.getTracks()) {
+      try {
+        track.stop();
+      } catch {
+        // ignore track stop errors
+      }
+    }
+    mediaStreamRef.current = null;
+  }, []);
+
+  const cleanupVoiceResources = useCallback(() => {
+    requestCancelledRef.current = true;
+    recordingIntentRef.current = 'cancel';
+    clearRecordingTimer();
+    transcribeAbortRef.current?.abort();
+    transcribeAbortRef.current = null;
+
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onerror = null;
+      recorder.onstop = null;
+      try {
+        if (recorder.state !== 'inactive') {
+          recorder.stop();
+        }
+      } catch {
+        // ignore recorder stop errors
+      }
+    }
+    stopMediaTracks();
+  }, [clearRecordingTimer, stopMediaTracks]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -70,15 +169,26 @@ export function Composer({
   }, [value]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      recognitionRef.current?.stop();
+      mountedRef.current = false;
+      cleanupVoiceResources();
     };
-  }, []);
+  }, [cleanupVoiceResources]);
+
+  useEffect(() => {
+    if (!features.voice) {
+      cleanupVoiceResources();
+      setVoiceState('idle');
+      setRecordingSeconds(0);
+      setVoiceError(null);
+    }
+  }, [features.voice, cleanupVoiceResources]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (!isStreaming && value.trim() && !disabled) {
+      if (!isStreaming && value.trim() && !disabled && voiceState === 'idle') {
         onSend();
       }
     }
@@ -99,43 +209,369 @@ export function Composer({
     onUploadImage?.(file);
   };
 
-  const handleToggleVoice = () => {
-    if (!voiceSupported || typeof speechCtor !== 'function') return;
-    if (listening) {
-      recognitionRef.current?.stop();
-      setListening(false);
-      return;
+  const handleCancelRecording = () => {
+    requestCancelledRef.current = true;
+    recordingIntentRef.current = 'cancel';
+    clearRecordingTimer();
+
+    const recorder = mediaRecorderRef.current;
+    mediaRecorderRef.current = null;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onerror = null;
+      recorder.onstop = null;
     }
     try {
-      const Ctor = speechCtor as new () => SpeechRecognitionInstance;
-      const rec = new Ctor();
-      rec.continuous = false;
-      rec.interimResults = false;
-      rec.lang = 'en-US';
-      rec.onresult = (event) => {
-        const lastIdx = event.results.length - 1;
-        const transcript = event.results[lastIdx]?.[0]?.transcript?.trim();
-        if (transcript) {
-          onChange(value ? `${value.trimEnd()} ${transcript}` : transcript);
+      if (recorder && recorder.state !== 'inactive') {
+        recorder.stop();
+      }
+    } catch {
+      // ignore recorder stop errors
+    } finally {
+      stopMediaTracks();
+    }
+
+    setRecordingSeconds(0);
+    setVoiceState('idle');
+  };
+
+  const handleStopAndTranscribe = () => {
+    const recorder = mediaRecorderRef.current;
+    clearRecordingTimer();
+
+    if (!recorder || recorder.state === 'inactive') {
+      stopMediaTracks();
+      setRecordingSeconds(0);
+      setVoiceState('idle');
+      return;
+    }
+
+    recordingIntentRef.current = 'transcribe';
+    try {
+      recorder.stop();
+    } catch {
+      setRecordingSeconds(0);
+      setVoiceState('idle');
+      setVoiceError('Could not finalize voice recording. Please try again.');
+    } finally {
+      stopMediaTracks();
+    }
+  };
+
+  const handleCancelTranscription = () => {
+    transcribeAbortRef.current?.abort();
+    transcribeAbortRef.current = null;
+    setVoiceState('idle');
+  };
+
+  const handleStartRecording = async () => {
+    if (!features.voice || isStreaming || disabled || voiceState !== 'idle') return;
+    setVoiceError(null);
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function' ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setVoiceError(
+        'Voice recording is not supported in this browser. Use a recent browser (Chrome, Edge, Firefox, or Safari) over HTTPS.'
+      );
+      return;
+    }
+
+    requestCancelledRef.current = false;
+    recordingIntentRef.current = null;
+    setRecordingSeconds(0);
+    setVoiceState('requesting');
+
+    let acquiredStream: MediaStream | null = null;
+    try {
+      acquiredStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+      if (!mountedRef.current || requestCancelledRef.current) {
+        for (const track of acquiredStream.getTracks()) {
+          try {
+            track.stop();
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+
+      mediaStreamRef.current = acquiredStream;
+      const chosenMime = pickAudioMimeType();
+      const recorder = chosenMime
+        ? new MediaRecorder(acquiredStream, { mimeType: chosenMime })
+        : new MediaRecorder(acquiredStream);
+
+      const sessionChunks: BlobPart[] = [];
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data && event.data.size > 0) {
+          sessionChunks.push(event.data);
         }
       };
-      rec.onerror = () => setListening(false);
-      rec.onend = () => setListening(false);
-      recognitionRef.current = rec;
-      setListening(true);
-      rec.start();
-    } catch {
-      setListening(false);
+
+      recorder.onerror = () => {
+        clearRecordingTimer();
+        stopMediaTracks();
+        if (mediaRecorderRef.current === recorder) {
+          mediaRecorderRef.current = null;
+        }
+        sessionChunks.length = 0;
+        if (mountedRef.current) {
+          setRecordingSeconds(0);
+          setVoiceState('idle');
+          setVoiceError('Audio recording failed. Please check your microphone and try again.');
+        }
+      };
+
+      recorder.onstop = async () => {
+        clearRecordingTimer();
+        stopMediaTracks();
+        if (mediaRecorderRef.current === recorder) {
+          mediaRecorderRef.current = null;
+        }
+
+        const intent = recordingIntentRef.current;
+        recordingIntentRef.current = null;
+        const chunks = sessionChunks.splice(0, sessionChunks.length);
+
+        if (intent === 'cancel' || !mountedRef.current) {
+          if (mountedRef.current) {
+            setRecordingSeconds(0);
+            setVoiceState('idle');
+          }
+          return;
+        }
+
+        const rawMime =
+          recorder.mimeType ||
+          (chunks[0] instanceof Blob ? chunks[0].type : '') ||
+          chosenMime ||
+          'audio/webm';
+        const cleanMime = rawMime.split(';')[0].trim() || 'audio/webm';
+        const audioBlob = new Blob(chunks, { type: cleanMime });
+
+        if (audioBlob.size === 0) {
+          setRecordingSeconds(0);
+          setVoiceState('idle');
+          setVoiceError('No audio was captured. Please try speaking again.');
+          return;
+        }
+
+        const transcribeHandler = onTranscribeVoiceRef.current;
+        if (!transcribeHandler) {
+          setRecordingSeconds(0);
+          setVoiceState('idle');
+          setVoiceError('Voice transcription is currently unavailable.');
+          return;
+        }
+
+        const controller = new AbortController();
+        transcribeAbortRef.current = controller;
+        setRecordingSeconds(0);
+        setVoiceState('transcribing');
+
+        try {
+          const filename = `voice-recording.${extensionFromMimeType(cleanMime)}`;
+          const transcript = await transcribeHandler(audioBlob, filename, controller.signal);
+          if (!mountedRef.current || controller.signal.aborted) {
+            return;
+          }
+          const cleaned = transcript.trim();
+          if (!cleaned) {
+            setVoiceError('No speech was detected in the recording. Please try again.');
+            return;
+          }
+          const currentDraft = valueRef.current;
+          const nextDraft = !currentDraft
+            ? cleaned
+            : currentDraft.endsWith(' ') || currentDraft.endsWith('\n')
+            ? `${currentDraft}${cleaned}`
+            : currentDraft.trim().length === 0
+            ? cleaned
+            : `${currentDraft} ${cleaned}`;
+          onChangeRef.current(nextDraft);
+          textareaRef.current?.focus();
+        } catch (err) {
+          if (
+            !mountedRef.current ||
+            controller.signal.aborted ||
+            (err instanceof DOMException && err.name === 'AbortError')
+          ) {
+            return;
+          }
+          const message =
+            err instanceof Error && err.message
+              ? err.message
+              : 'Failed to transcribe voice recording.';
+          setVoiceError(message);
+        } finally {
+          if (transcribeAbortRef.current === controller) {
+            transcribeAbortRef.current = null;
+          }
+          if (mountedRef.current) {
+            setVoiceState('idle');
+          }
+        }
+      };
+
+      recorder.start();
+      setVoiceState('recording');
+      clearRecordingTimer();
+      recordingTimerRef.current = setInterval(() => {
+        if (mountedRef.current) {
+          setRecordingSeconds((prev) => prev + 1);
+        }
+      }, 1000);
+    } catch (err) {
+      if (acquiredStream) {
+        for (const track of acquiredStream.getTracks()) {
+          try {
+            track.stop();
+          } catch {
+            // ignore
+          }
+        }
+      }
+      stopMediaTracks();
+      clearRecordingTimer();
+      mediaRecorderRef.current = null;
+      if (mountedRef.current) {
+        setRecordingSeconds(0);
+        setVoiceState('idle');
+        setVoiceError(describeMicrophoneError(err));
+      }
     }
   };
 
   return (
     <div className="sticky bottom-0 z-10 shrink-0 px-4 sm:px-6 pt-3 pb-4 bg-gradient-to-t from-[var(--z-bg)] via-[var(--z-bg)]/90 to-transparent">
       <div className="max-w-3xl mx-auto">
-        <div className="z-glass-elevated rounded-2xl p-2.5 transition-all duration-200">
+        <div className="z-glass-elevated backdrop-blur-[24px] rounded-2xl p-2.5 transition-all duration-200 focus-within:border-[var(--z-border-strong)]">
+          {features.voice && voiceError && (
+            <div
+              role="alert"
+              className="mb-2 rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] px-3 py-2 text-xs text-[var(--z-text-primary)] flex items-start justify-between gap-2"
+            >
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--z-highlight)]" />
+                <span className="leading-relaxed break-words">{voiceError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVoiceError(null)}
+                aria-label="Dismiss voice error"
+                className="p-0.5 rounded text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {features.voice && voiceState === 'requesting' && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-2 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] px-3 py-2 flex items-center justify-between gap-2 text-xs text-[var(--z-text-secondary)]"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--z-accent)] shrink-0" />
+                <span className="truncate">Requesting microphone access...</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleCancelRecording}
+                aria-label="Cancel recording"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--z-border)] bg-[var(--z-surface)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
+            </div>
+          )}
+
+          {features.voice && voiceState === 'recording' && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-2 rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-input-bg)] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 rounded-full bg-[var(--z-highlight)] animate-pulse shrink-0"
+                />
+                <div aria-hidden="true" className="flex items-center gap-[3px] h-4">
+                  <span className="w-[2.5px] h-2 rounded-full bg-[var(--z-accent)] animate-pulse" />
+                  <span className="w-[2.5px] h-3.5 rounded-full bg-[var(--z-highlight)] animate-pulse [animation-delay:120ms]" />
+                  <span className="w-[2.5px] h-4 rounded-full bg-[var(--z-accent)] animate-pulse [animation-delay:240ms]" />
+                  <span className="w-[2.5px] h-2.5 rounded-full bg-[var(--z-highlight)] animate-pulse [animation-delay:80ms]" />
+                  <span className="w-[2.5px] h-3.5 rounded-full bg-[var(--z-accent)] animate-pulse [animation-delay:180ms]" />
+                </div>
+                <span className="text-xs font-medium text-[var(--z-text-primary)]">
+                  Recording
+                </span>
+                <span
+                  aria-label="Recording duration"
+                  className="text-xs font-mono tabular-nums text-[var(--z-text-secondary)]"
+                >
+                  {formatRecordingDuration(recordingSeconds)}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 ml-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCancelRecording}
+                  aria-label="Cancel recording"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--z-border)] bg-[var(--z-surface)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStopAndTranscribe}
+                  aria-label="Stop recording"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] text-xs font-semibold shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Stop &amp; Transcribe</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {features.voice && voiceState === 'transcribing' && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-2 rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-input-bg)] px-3 py-2 flex items-center justify-between gap-2 text-xs text-[var(--z-text-primary)]"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--z-accent)] shrink-0" />
+                <span className="font-medium truncate">Transcribing voice...</span>
+              </span>
+              <button
+                type="button"
+                onClick={handleCancelTranscription}
+                aria-label="Cancel transcription"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--z-border)] bg-[var(--z-surface)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Cancel</span>
+              </button>
+            </div>
+          )}
+
           {selectedFileName && (
             <div className="px-2 pb-2 flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--z-accent-soft)] border border-[var(--z-border-strong)] text-xs font-medium text-[var(--z-text-primary)]">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--z-highlight-soft)] border border-[var(--z-border-strong)] text-xs font-medium text-[var(--z-text-primary)]">
                 <Paperclip className="w-3 h-3 text-[var(--z-accent)] shrink-0" />
                 <span className="max-w-[200px] truncate">{selectedFileName}</span>
                 <button
@@ -150,7 +586,7 @@ export function Composer({
             </div>
           )}
 
-          <div className="flex items-end gap-2 rounded-xl px-1 py-0.5 transition-all duration-150 focus-within:bg-[var(--z-input-bg)]/55 focus-within:ring-1 focus-within:ring-[var(--z-amber)]/35">
+          <div className="flex items-end gap-2 rounded-xl px-1 py-0.5 transition-all duration-150 focus-within:bg-[var(--z-input-bg)]/60 focus-within:ring-1 focus-within:ring-[var(--z-accent)]/35">
             <textarea
               ref={textareaRef}
               rows={1}
@@ -163,26 +599,16 @@ export function Composer({
               className="flex-1 resize-none bg-transparent px-2.5 py-2 text-[15px] leading-relaxed text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none max-h-[200px] disabled:opacity-60"
             />
 
-            {voiceSupported && (
+            {features.voice && voiceState === 'idle' && (
               <button
                 type="button"
                 disabled={isStreaming || disabled}
-                onClick={handleToggleVoice}
-                aria-label={listening ? 'Stop voice input' : 'Start voice input'}
-                title={listening ? 'Stop voice input' : 'Voice input'}
-                className={`relative p-2.5 rounded-xl border transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
-                  listening
-                    ? 'bg-[var(--z-accent)] text-[var(--z-accent-contrast)] border-transparent ring-2 ring-[var(--z-amber)]/45 shadow-sm'
-                    : 'border-[var(--z-border)] bg-[var(--z-input-bg)] text-[var(--z-text-muted)] hover:text-[var(--z-accent)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)]'
-                }`}
+                onClick={() => void handleStartRecording()}
+                aria-label="Start voice recording"
+                title="Voice input"
+                className="p-2.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
-                {listening && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[var(--z-amber)]"
-                  />
-                )}
-                {listening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                <Mic className="w-4 h-4" />
               </button>
             )}
 
@@ -192,7 +618,7 @@ export function Composer({
                 onClick={onStop}
                 aria-label="Stop generating"
                 title="Stop generating"
-                className="p-2.5 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-95 shadow-sm transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="p-2.5 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-95 shadow-sm transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)]"
               >
                 <Square className="w-4 h-4 fill-current" />
               </button>
@@ -200,10 +626,10 @@ export function Composer({
               <button
                 type="button"
                 onClick={onSend}
-                disabled={!value.trim() || disabled}
+                disabled={!value.trim() || disabled || voiceState !== 'idle'}
                 aria-label="Send message"
                 title="Send message"
-                className="p-2.5 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:bg-[var(--z-accent)] shadow-sm transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="p-2.5 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:bg-[var(--z-accent)] shadow-sm transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)]"
               >
                 <ArrowUp className="w-4 h-4" />
               </button>
@@ -268,14 +694,14 @@ export function Composer({
                   aria-label={webSearchEnabled ? 'Disable web search' : 'Enable web search'}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
                     webSearchEnabled
-                      ? 'bg-[var(--z-accent-soft)] text-[var(--z-text-primary)] border border-[var(--z-border-strong)]'
+                      ? 'bg-[var(--z-highlight-soft)] text-[var(--z-text-primary)] border border-[var(--z-border-strong)]'
                       : 'text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] hover:border-[var(--z-border)] border border-transparent'
                   }`}
                 >
                   <span
                     aria-hidden="true"
                     className={`w-1.5 h-1.5 rounded-full ${
-                      webSearchEnabled ? 'bg-[var(--z-amber)]' : 'bg-[var(--z-text-muted)] opacity-50'
+                      webSearchEnabled ? 'bg-[var(--z-highlight)]' : 'bg-[var(--z-text-muted)] opacity-50'
                     }`}
                   />
                   <Globe className={`w-3.5 h-3.5 ${webSearchEnabled ? 'text-[var(--z-accent)]' : ''}`} />

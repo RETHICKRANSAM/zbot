@@ -136,6 +136,14 @@ class Settings(BaseSettings):
     image_timeout_seconds: float = Field(default=60.0, gt=5.0, le=180.0)
     image_signed_url_expiry_seconds: int = Field(default=3600, ge=60, le=86400)
 
+    # ElevenLabs Voice (STT / TTS)
+    elevenlabs_api_key: SecretStr = SecretStr("")
+    elevenlabs_stt_model: str = "scribe_v2"
+    elevenlabs_tts_model: str = "eleven_multilingual_v2"
+    elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL"
+    voice_max_audio_mb: int = Field(default=10, ge=1, le=25)
+    voice_timeout_seconds: float = Field(default=45.0, gt=5.0, le=180.0)
+
     @property
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]

@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import Settings, get_settings
 from app.middleware.errors import register_exception_handlers
-from app.routers import auth, chat, conversations, health, images, settings as settings_router
+from app.routers import auth, chat, conversations, health, images, settings as settings_router, voice
 
 logging.basicConfig(
     level=logging.INFO,
@@ -69,6 +69,7 @@ def create_app(
     app.include_router(conversations.router)
     app.include_router(chat.router)
     app.include_router(images.router)
+    app.include_router(voice.router)
 
     return app
 

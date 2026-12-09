@@ -173,7 +173,7 @@ export function Sidebar({
                 </span>
               </div>
               <p className="text-[10px] uppercase tracking-[0.14em] text-[var(--z-text-muted)]">
-                Mocha Atelier
+                AI Workspace
               </p>
             </div>
           </div>
@@ -223,7 +223,7 @@ export function Sidebar({
             aria-pressed={workspaceMode === 'images'}
             className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
               workspaceMode === 'images'
-                ? 'bg-[var(--z-surface-elevated)] border-[var(--z-border-strong)] text-[var(--z-accent)] shadow-xs'
+                ? 'bg-[var(--z-surface-elevated)] border-[var(--z-border-strong)] text-[var(--z-text-primary)] shadow-xs'
                 : 'bg-[var(--z-surface)] border-[var(--z-border)] text-[var(--z-text-secondary)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)]'
             }`}
           >
@@ -233,7 +233,7 @@ export function Sidebar({
             </span>
             <span className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-wider opacity-85">
               {workspaceMode === 'images' && (
-                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-amber)]" />
+                <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)]" />
               )}
               {workspaceMode === 'images' ? 'Active' : 'Studio'}
             </span>
@@ -249,7 +249,7 @@ export function Sidebar({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search conversations..."
             aria-label="Search conversations"
-            className="w-full pl-9 pr-8 py-2 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:border-[var(--z-border-strong)] transition-all"
+            className="w-full pl-9 pr-8 py-2 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:border-[var(--z-border-strong)] focus:ring-1 focus:ring-[var(--z-border)] transition-all"
           />
           {searchQuery && (
             <button
@@ -276,9 +276,9 @@ export function Sidebar({
             ))}
           </div>
         ) : error ? (
-          <div className="p-3 rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-amber-soft)] text-xs text-[var(--z-text-primary)] space-y-2">
+          <div className="p-3 rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] text-xs text-[var(--z-text-primary)] space-y-2">
             <div className="flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--z-amber)]" />
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--z-highlight)]" />
               <span>{error}</span>
             </div>
             <button
@@ -367,7 +367,7 @@ export function Sidebar({
                     {isActive && (
                       <span
                         aria-hidden="true"
-                        className="w-1 h-4 rounded-full bg-[var(--z-amber)] shrink-0"
+                        className="w-1 h-4 rounded-full bg-[var(--z-highlight)] shrink-0"
                       />
                     )}
                     <button
@@ -389,7 +389,7 @@ export function Sidebar({
                           disabled={isBusy}
                           onClick={() => void confirmDelete(conv.id)}
                           aria-label={`Confirm delete ${conv.title}`}
-                          className="px-2 py-0.5 rounded-md bg-[var(--z-amber)] text-[#FAF4EC] text-xs font-medium hover:opacity-90"
+                          className="px-2 py-0.5 rounded-md bg-[var(--z-highlight)] text-[var(--z-accent-contrast)] text-xs font-medium hover:opacity-90 transition-opacity"
                         >
                           Delete
                         </button>
@@ -419,7 +419,7 @@ export function Sidebar({
                             setConfirmDeleteId(conv.id);
                           }}
                           aria-label={`Delete ${conv.title}`}
-                          className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--z-amber)] hover:bg-[var(--z-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                          className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--z-highlight)] hover:bg-[var(--z-highlight-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -486,7 +486,7 @@ export function Sidebar({
               onClick={onSignOut}
               aria-label="Sign out"
               title="Sign out"
-              className="p-2 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] hover:border-[var(--z-amber)] hover:bg-[var(--z-amber-soft)] text-[var(--z-text-muted)] hover:text-[var(--z-amber)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              className="p-2 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-highlight-soft)] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -512,7 +512,7 @@ export function Sidebar({
       {isOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-[#140D0A]/70 backdrop-blur-xs transition-opacity"
+            className="fixed inset-0 bg-[#090909]/70 backdrop-blur-xs transition-opacity"
             onClick={onCloseMobile}
             aria-hidden="true"
           />

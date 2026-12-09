@@ -9,6 +9,8 @@ import type {
   StreamCallbacks,
   UpdateSettingsPayload,
   UserSettings,
+  VoiceSynthesizePayload,
+  VoiceTranscribeResponse,
 } from '../types/api';
 
 const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || 'http://localhost:8000').replace(
@@ -303,4 +305,62 @@ export async function downloadProtectedImage(token: string, image: ImageRecord):
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+export async function transcribeVoice(
+  token: string,
+  audioBlob: Blob,
+  options?: {
+    filename?: string;
+    language_code?: string;
+    model_id?: string;
+    signal?: AbortSignal;
+  }
+): Promise<VoiceTranscribeResponse> {
+  const form = new FormData();
+  const filename = options?.filename || 'voice-recording.webm';
+  form.append('file', audioBlob, filename);
+  if (options?.language_code) {
+    form.append('language_code', options.language_code);
+  }
+  if (options?.model_id) {
+    form.append('model_id', options.model_id);
+  }
+
+  const res = await fetch(`${API_BASE}/api/voice/transcribe`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: form,
+    signal: options?.signal,
+  });
+
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+
+  return (await res.json()) as VoiceTranscribeResponse;
+}
+
+export async function synthesizeVoice(
+  token: string,
+  payload: VoiceSynthesizePayload,
+  signal?: AbortSignal
+): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/api/voice/synthesize`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+
+  return await res.blob();
 }

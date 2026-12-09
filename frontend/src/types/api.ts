@@ -181,3 +181,26 @@ export interface StreamCallbacks {
     partial_content?: string;
   }) => void;
 }
+
+export interface VoiceTranscribeResponse {
+  text: string;
+  language_code?: string | null;
+  language_probability?: number | null;
+  audio_duration_secs?: number | null;
+  model_id?: string;
+}
+
+export interface VoiceSynthesizePayload {
+  text: string;
+  voice_id?: string | null;
+  model_id?: string | null;
+  language_code?: string | null;
+}
+
+export type VoicePlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
+
+export interface VoicePlaybackState {
+  messageId: string | null;
+  status: VoicePlaybackStatus;
+  error?: string | null;
+}

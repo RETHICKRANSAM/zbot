@@ -31,6 +31,8 @@ import {
   renameConversation,
   stopChatStream,
   streamChat,
+  synthesizeVoice,
+  transcribeVoice,
   updateSettings,
 } from './lib/api';
 import { detectImageGenerationIntent } from './lib/imageIntent';
@@ -44,6 +46,7 @@ import type {
   ThemeMode,
   UpdateSettingsPayload,
   UserSettings,
+  VoicePlaybackState,
 } from './types/api';
 
 const DEFAULT_FEATURES: FeatureFlags = {
@@ -105,6 +108,56 @@ export function App() {
   const lastRefreshAttemptRef = useRef(0);
   activeConversationIdRef.current = activeConversationId;
 
+  // Voice playback state (single active session)
+  const [voicePlayback, setVoicePlayback] = useState<VoicePlaybackState>({
+    messageId: null,
+    status: 'idle',
+    error: null,
+  });
+  const voicePlaybackRef = useRef(voicePlayback);
+  voicePlaybackRef.current = voicePlayback;
+  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voiceObjectUrlRef = useRef<string | null>(null);
+  const voiceAbortControllerRef = useRef<AbortController | null>(null);
+  const voiceRequestSeqRef = useRef(0);
+
+  const stopAndCleanupVoice = useCallback((resetState = true) => {
+    voiceRequestSeqRef.current += 1;
+    voiceAbortControllerRef.current?.abort();
+    voiceAbortControllerRef.current = null;
+
+    const audio = voiceAudioRef.current;
+    if (audio) {
+      audio.onended = null;
+      audio.onerror = null;
+      audio.onpause = null;
+      audio.onplay = null;
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      } catch {
+        // ignore media element cleanup errors
+      }
+      voiceAudioRef.current = null;
+    }
+
+    if (voiceObjectUrlRef.current) {
+      URL.revokeObjectURL(voiceObjectUrlRef.current);
+      voiceObjectUrlRef.current = null;
+    }
+
+    if (resetState) {
+      setVoicePlayback({ messageId: null, status: 'idle', error: null });
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopAndCleanupVoice(false);
+    };
+  }, [stopAndCleanupVoice]);
+
   const token = session?.access_token || null;
 
   const userMeta = (session?.user?.user_metadata || {}) as Record<string, unknown>;
@@ -139,12 +192,13 @@ export function App() {
         }
       }
       abortControllerRef.current?.abort();
+      stopAndCleanupVoice(true);
       setAuthNotice('Your session has expired. Please sign in again.');
       await supabase?.auth.signOut();
     } finally {
       handlingExpiredRef.current = false;
     }
-  }, []);
+  }, [stopAndCleanupVoice]);
 
   // 1. Initialize Supabase auth session
   useEffect(() => {
@@ -182,6 +236,7 @@ export function App() {
         }
       }
       if (!nextSession) {
+        stopAndCleanupVoice(true);
         setConversations([]);
         setActiveConversationId(null);
         setMessages([]);
@@ -193,7 +248,7 @@ export function App() {
       mounted = false;
       subscription.subscription.unsubscribe();
     };
-  }, []);
+  }, [stopAndCleanupVoice]);
 
   // 2. Load public config once
   useEffect(() => {
@@ -288,6 +343,7 @@ export function App() {
       if (isStreaming) {
         abortControllerRef.current?.abort();
       }
+      stopAndCleanupVoice(true);
       setWorkspaceMode('chat');
       setActiveConversationId(conversationId);
       setChatLoading(true);
@@ -304,19 +360,20 @@ export function App() {
         setChatLoading(false);
       }
     },
-    [token, isStreaming]
+    [token, isStreaming, stopAndCleanupVoice]
   );
 
   const handleNewChat = useCallback(() => {
     if (isStreaming) {
       abortControllerRef.current?.abort();
     }
+    stopAndCleanupVoice(true);
     setActiveConversationId(null);
     setMessages([]);
     setChatError(null);
     setBannerError(null);
     setRetryNotice(null);
-  }, [isStreaming]);
+  }, [isStreaming, stopAndCleanupVoice]);
 
   const handleRenameConversation = async (id: string, title: string) => {
     if (!token) return;
@@ -380,9 +437,153 @@ export function App() {
 
   const handleSignOut = async () => {
     abortControllerRef.current?.abort();
+    stopAndCleanupVoice(true);
     setAuthNotice(null);
     await supabase?.auth.signOut();
   };
+
+  const handleTranscribeVoice = useCallback(
+    async (audioBlob: Blob, filename: string, signal: AbortSignal): Promise<string> => {
+      if (!token) {
+        throw new Error('Please sign in to use voice input.');
+      }
+      try {
+        const result = await transcribeVoice(token, audioBlob, { filename, signal });
+        return result.text;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+        }
+        throw err;
+      }
+    },
+    [token, handleExpiredSession]
+  );
+
+  const handlePlayVoice = useCallback(
+    async (message: ChatMessage) => {
+      if (!token || !message.content.trim()) return;
+
+      stopAndCleanupVoice(false);
+      const requestSeq = voiceRequestSeqRef.current;
+      const controller = new AbortController();
+      voiceAbortControllerRef.current = controller;
+      setVoicePlayback({ messageId: message.id, status: 'loading', error: null });
+
+      try {
+        const audioBlob = await synthesizeVoice(
+          token,
+          { text: message.content },
+          controller.signal
+        );
+        if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+          return;
+        }
+
+        const objectUrl = URL.createObjectURL(audioBlob);
+        if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+
+        voiceObjectUrlRef.current = objectUrl;
+        const audio = new Audio(objectUrl);
+        voiceAudioRef.current = audio;
+
+        audio.onended = () => {
+          if (voiceRequestSeqRef.current === requestSeq) {
+            stopAndCleanupVoice(true);
+          }
+        };
+
+        audio.onerror = () => {
+          if (voiceRequestSeqRef.current === requestSeq) {
+            stopAndCleanupVoice(false);
+            setVoicePlayback({
+              messageId: message.id,
+              status: 'error',
+              error: 'Unable to play synthesized audio.',
+            });
+          }
+        };
+
+        try {
+          await audio.play();
+        } catch (playErr) {
+          if (voiceRequestSeqRef.current !== requestSeq || controller.signal.aborted) {
+            return;
+          }
+          if (playErr instanceof DOMException && playErr.name === 'NotAllowedError') {
+            setVoicePlayback({ messageId: message.id, status: 'paused', error: null });
+            return;
+          }
+          throw playErr;
+        }
+
+        if (voiceRequestSeqRef.current === requestSeq && !controller.signal.aborted) {
+          setVoicePlayback({ messageId: message.id, status: 'playing', error: null });
+        }
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          voiceRequestSeqRef.current !== requestSeq ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          return;
+        }
+        if (err instanceof ApiError && err.status === 401) {
+          stopAndCleanupVoice(true);
+          void handleExpiredSession();
+          return;
+        }
+        stopAndCleanupVoice(false);
+        const errorMessage =
+          err instanceof ApiError || err instanceof Error
+            ? err.message
+            : 'Failed to synthesize voice response.';
+        setVoicePlayback({
+          messageId: message.id,
+          status: 'error',
+          error: errorMessage,
+        });
+      } finally {
+        if (voiceAbortControllerRef.current === controller) {
+          voiceAbortControllerRef.current = null;
+        }
+      }
+    },
+    [token, handleExpiredSession, stopAndCleanupVoice]
+  );
+
+  const handlePauseVoice = useCallback(() => {
+    const audio = voiceAudioRef.current;
+    if (!audio) return;
+    audio.pause();
+    setVoicePlayback((prev) =>
+      prev.messageId ? { ...prev, status: 'paused', error: null } : prev
+    );
+  }, []);
+
+  const handleResumeVoice = useCallback(async () => {
+    const audio = voiceAudioRef.current;
+    if (!audio) return;
+    try {
+      await audio.play();
+      setVoicePlayback((prev) =>
+        prev.messageId ? { ...prev, status: 'playing', error: null } : prev
+      );
+    } catch (err) {
+      const errorMessage =
+        err instanceof Error ? err.message : 'Unable to resume voice playback.';
+      setVoicePlayback((prev) =>
+        prev.messageId ? { ...prev, status: 'error', error: errorMessage } : prev
+      );
+    }
+  }, []);
+
+  const handleStopVoice = useCallback(() => {
+    stopAndCleanupVoice(true);
+  }, [stopAndCleanupVoice]);
 
   const handleDownloadChatImage = async (image: ImageRecord) => {
     if (!token) return;
@@ -423,6 +624,12 @@ export function App() {
     let precedingUnsavedUserId: string | undefined;
 
     if (options.regenerate) {
+      if (
+        options.targetMessageId &&
+        voicePlaybackRef.current.messageId === options.targetMessageId
+      ) {
+        stopAndCleanupVoice(true);
+      }
       const targetIdx = options.targetMessageId
         ? messages.findIndex((m) => m.id === options.targetMessageId)
         : messages.length - 1;
@@ -790,7 +997,7 @@ export function App() {
       <div className="relative min-h-screen flex items-center justify-center overflow-hidden bg-[var(--z-bg)] text-[var(--z-text-secondary)]">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(216,189,145,0.16),transparent_58%)] dark:bg-[radial-gradient(ellipse_at_top,rgba(91,64,53,0.45),transparent_58%),radial-gradient(circle_at_80%_20%,rgba(216,189,145,0.08),transparent_42%)]"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(9,9,9,0.03),transparent_58%)] dark:bg-[radial-gradient(ellipse_at_top,rgba(200,200,200,0.06),transparent_58%)]"
         />
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-55 dark:opacity-70" />
         <div className="relative flex flex-col items-center gap-3.5 text-sm font-medium z-fade-up">
@@ -831,10 +1038,10 @@ export function App() {
 
   return (
     <div className="relative flex h-screen overflow-hidden bg-[var(--z-bg)] text-[var(--z-text-primary)]">
-      {/* Subtle warm mocha & champagne ambient lighting */}
+      {/* Subtle monochrome silver top ambient lighting */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,rgba(216,189,145,0.16),transparent_58%)] dark:bg-[radial-gradient(ellipse_at_55%_-10%,rgba(91,64,53,0.45),transparent_56%),radial-gradient(circle_at_85%_18%,rgba(216,189,145,0.08),transparent_42%)]"
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,rgba(9,9,9,0.03),transparent_58%)] dark:bg-[radial-gradient(ellipse_at_top,rgba(200,200,200,0.06),transparent_58%)]"
       />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-50 dark:opacity-70" />
 
@@ -871,7 +1078,7 @@ export function App() {
 
       <div className="relative flex-1 flex flex-col min-w-0 h-full">
         {/* Top Translucent Glass Header */}
-        <header className="h-14 shrink-0 px-4 sm:px-6 border-b border-[var(--z-border)] flex items-center justify-between gap-3 bg-[var(--z-surface)] backdrop-blur-[14px] z-10">
+        <header className="h-14 shrink-0 px-4 sm:px-6 border-b border-[var(--z-border)] flex items-center justify-between gap-3 bg-[var(--z-surface)] backdrop-blur-[24px] z-10">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -902,7 +1109,7 @@ export function App() {
                 aria-hidden="true"
                 className={`w-2 h-2 rounded-full shrink-0 transition-all ${
                   isStreaming
-                    ? 'bg-[var(--z-amber)] animate-pulse shadow-[0_0_8px_var(--z-amber)]'
+                    ? 'bg-[var(--z-highlight)] animate-pulse shadow-[0_0_8px_var(--z-highlight)]'
                     : 'bg-[var(--z-accent)]/60'
                 }`}
               />
@@ -979,9 +1186,9 @@ export function App() {
         {bannerError && (
           <div
             role="alert"
-            className="px-4 py-2.5 bg-[var(--z-surface-elevated)] backdrop-blur-[16px] border-b border-[var(--z-border-strong)] text-xs text-[var(--z-text-primary)] flex items-center justify-center gap-2 z-10"
+            className="px-4 py-2.5 bg-[var(--z-surface-elevated)] backdrop-blur-[24px] border-b border-[var(--z-border-strong)] text-xs text-[var(--z-text-primary)] flex items-center justify-center gap-2 z-10"
           >
-            <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-accent)]" />
+            <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-highlight)]" />
             <span>{bannerError}</span>
           </div>
         )}
@@ -1018,6 +1225,12 @@ export function App() {
                   setWorkspaceMode('images');
                 }}
                 onDownloadImage={(image) => void handleDownloadChatImage(image)}
+                voiceEnabled={features.voice}
+                voicePlayback={voicePlayback}
+                onPlayVoice={(msg) => void handlePlayVoice(msg)}
+                onPauseVoice={handlePauseVoice}
+                onResumeVoice={() => void handleResumeVoice()}
+                onStopVoice={handleStopVoice}
               />
 
               <Composer
@@ -1038,6 +1251,7 @@ export function App() {
                 models={availableModels}
                 selectedModel={activeModelLabel}
                 onSelectModel={(m) => void handleModelSelect(m)}
+                onTranscribeVoice={handleTranscribeVoice}
               />
             </>
           )}

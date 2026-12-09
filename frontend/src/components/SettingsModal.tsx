@@ -110,7 +110,7 @@ export function SettingsModal({
   };
 
   const inputClass =
-    'w-full px-3.5 py-2.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:border-[var(--z-border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--z-amber)]/35 transition-colors';
+    'w-full px-3.5 py-2.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:border-[var(--z-border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] transition-colors';
 
   const optionClass = 'bg-[var(--z-bg)] text-[var(--z-text-primary)]';
 
@@ -119,12 +119,12 @@ export function SettingsModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#140D0A]/65 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#090909]/70 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="z-glass-elevated w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl text-[var(--z-text-primary)] z-fade-up">
+      <div className="z-glass-elevated backdrop-blur-[24px] w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl text-[var(--z-text-primary)] z-fade-up">
         <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-[var(--z-border)]">
           <h2 id="settings-modal-title" className="text-lg font-semibold tracking-tight text-[var(--z-text-primary)]">
             Settings
@@ -133,7 +133,7 @@ export function SettingsModal({
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="p-1.5 rounded-xl text-[var(--z-text-muted)] hover:text-[var(--z-accent)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="p-1.5 rounded-xl text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             <X className="w-5 h-5" />
           </button>
@@ -146,9 +146,9 @@ export function SettingsModal({
               <span>Loading settings...</span>
             </div>
           ) : error ? (
-            <div className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-amber-soft)] p-4 text-sm text-[var(--z-text-primary)] flex items-center justify-between gap-3">
+            <div className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] p-4 text-sm text-[var(--z-text-primary)] flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-amber)]" />
+                <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-highlight)]" />
                 <span>{error}</span>
               </div>
               <button
@@ -258,7 +258,7 @@ export function SettingsModal({
                       step={0.1}
                       value={temperature}
                       onChange={(e) => setTemperature(parseFloat(e.target.value))}
-                      className="w-full accent-[var(--z-accent)] cursor-pointer focus-visible:outline-none"
+                      className="w-full accent-[var(--z-accent)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] rounded"
                     />
                   </div>
                 </div>
@@ -305,7 +305,7 @@ export function SettingsModal({
               </div>
 
               {publicConfig?.features.web_search && (
-                <div className="z-glass-panel flex items-center justify-between gap-4 rounded-xl px-4 py-3.5">
+                <div className="z-glass-panel backdrop-blur-[24px] flex items-center justify-between gap-4 rounded-xl px-4 py-3.5">
                   <div>
                     <label htmlFor="settings-web-search" className="block text-sm font-medium text-[var(--z-text-primary)]">
                       Real-Time Web Search
@@ -327,9 +327,9 @@ export function SettingsModal({
               {saveError && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-[var(--z-amber)]/60 bg-[var(--z-amber-soft)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-center gap-2"
+                  className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-center gap-2"
                 >
-                  <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-amber)]" />
+                  <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-highlight)]" />
                   <span>{saveError}</span>
                 </div>
               )}
@@ -355,7 +355,7 @@ export function SettingsModal({
                 <button
                   type="submit"
                   disabled={saving}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)]"
                 >
                   {saving && <Loader2 className="w-4 h-4 animate-spin" />}
                   <span>Save Settings</span>

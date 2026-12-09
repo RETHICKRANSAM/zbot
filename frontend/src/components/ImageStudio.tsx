@@ -461,7 +461,7 @@ export function ImageStudio({
                   : 'Describe what to edit (e.g., "Replace the background with a misty mountain horizon and dramatic soft shadows")...'
               }
               aria-label="Image prompt"
-              className="w-full resize-none rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:border-[var(--z-border-strong)] transition-colors"
+              className="w-full resize-none rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:border-[var(--z-border-strong)] focus:ring-1 focus:ring-[var(--z-accent)]/30 transition-colors"
             />
 
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -529,11 +529,11 @@ export function ImageStudio({
           {busy && progressLabel && (
             <div
               role="status"
-              className="rounded-xl border border-[var(--z-border)] bg-[var(--z-accent-soft)] px-3.5 py-2.5 text-xs text-[var(--z-text-primary)] flex items-center gap-2.5"
+              className="rounded-xl border border-[var(--z-border)] bg-[var(--z-highlight-soft)] px-3.5 py-2.5 text-xs text-[var(--z-text-primary)] flex items-center gap-2.5"
             >
               <span
                 aria-hidden="true"
-                className="w-1.5 h-1.5 rounded-full bg-[var(--z-amber)] animate-pulse shrink-0"
+                className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] animate-pulse shrink-0"
               />
               <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[var(--z-accent)]" />
               <span>{progressLabel}</span>
@@ -546,7 +546,7 @@ export function ImageStudio({
               className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-surface-elevated)] px-3.5 py-2.5 text-xs text-[var(--z-text-primary)] flex items-center justify-between gap-3"
             >
               <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-accent)]" />
+                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-highlight)]" />
                 <span>{error}</span>
               </div>
               {lastRequest && (
@@ -569,7 +569,7 @@ export function ImageStudio({
           <div className="z-glass-elevated rounded-2xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide bg-[var(--z-accent-soft)] text-[var(--z-accent)] border border-[var(--z-border)]">
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide bg-[var(--z-highlight-soft)] text-[var(--z-accent)] border border-[var(--z-border)]">
                   {activeResult.image_type}
                 </span>
                 <span className="text-xs font-mono text-[var(--z-text-muted)]">
@@ -719,7 +719,7 @@ export function ImageStudio({
                       alt={item.prompt}
                       className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
                     />
-                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-[#1F140F]/85 text-[#F7EFE6] border border-[#D8BD91]/30 backdrop-blur-xs">
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-[#090909]/85 text-[#F5F5F5] border border-[#C8C8C8]/25 backdrop-blur-xs">
                       {item.image_type}
                     </span>
                   </button>

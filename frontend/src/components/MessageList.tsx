@@ -14,12 +14,23 @@ import {
   ExternalLink,
   Globe,
   Loader2,
+  Pause,
   PenLine,
+  Play,
   RefreshCw,
   RotateCcw,
+  Square,
+  Volume2,
   Wand2,
+  X,
 } from 'lucide-react';
-import type { ChatMessage, ImageRecord, WebSearchMetadata, WebSearchSource } from '../types/api';
+import type {
+  ChatMessage,
+  ImageRecord,
+  VoicePlaybackState,
+  WebSearchMetadata,
+  WebSearchSource,
+} from '../types/api';
 import { BrandMark } from './BrandMark';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
@@ -34,6 +45,12 @@ interface MessageListProps {
   onRegenerate: (assistantMessageId: string) => void;
   onEditImage?: (image: ImageRecord) => void;
   onDownloadImage?: (image: ImageRecord) => void | Promise<void>;
+  voiceEnabled?: boolean;
+  voicePlayback?: VoicePlaybackState;
+  onPlayVoice?: (message: ChatMessage) => void;
+  onPauseVoice?: () => void;
+  onResumeVoice?: () => void;
+  onStopVoice?: () => void;
 }
 
 const STARTER_PROMPTS = [
@@ -125,9 +142,9 @@ function SearchGroundingFooter({ webSearch }: { webSearch: WebSearchMetadata | u
     return (
       <div
         role="status"
-        className="mt-3.5 rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-amber-soft)] px-3.5 py-2.5 text-xs text-[var(--z-text-primary)] flex items-start gap-2.5"
+        className="mt-4 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] px-4 py-3 text-xs text-[var(--z-text-primary)] flex items-start gap-2.5"
       >
-        <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-amber)]" />
+        <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-highlight)]" />
         <div className="space-y-0.5">
           <p className="font-semibold text-[var(--z-text-primary)]">{headline}</p>
           <p className="text-[var(--z-text-secondary)] leading-relaxed">{detail}</p>
@@ -141,10 +158,10 @@ function SearchGroundingFooter({ webSearch }: { webSearch: WebSearchMetadata | u
   const sources = deduplicateSources(webSearch.sources);
 
   return (
-    <div className="mt-4 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] overflow-hidden">
-      <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div className="mt-4 rounded-2xl border border-[var(--z-border)] bg-[var(--z-input-bg)] overflow-hidden">
+      <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--z-accent-soft)] text-[var(--z-text-primary)] border border-[var(--z-border)] font-medium">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--z-highlight-soft)] text-[var(--z-text-primary)] border border-[var(--z-border)] font-medium">
             <Globe className="w-3 h-3 text-[var(--z-accent)]" />
             <span>Web search completed.</span>
           </span>
@@ -160,7 +177,7 @@ function SearchGroundingFooter({ webSearch }: { webSearch: WebSearchMetadata | u
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
             aria-expanded={expanded}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-accent)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             <span>Sources ({sources.length})</span>
             {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -169,19 +186,19 @@ function SearchGroundingFooter({ webSearch }: { webSearch: WebSearchMetadata | u
       </div>
 
       {sources.length > 0 && expanded && (
-        <div className="px-3.5 pb-3 pt-2.5 border-t border-[var(--z-border)] grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="px-4 pb-3.5 pt-3 border-t border-[var(--z-border)] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
           {sources.map((src) => (
             <a
               key={src.uri}
               href={src.uri}
               target="_blank"
               rel="noopener noreferrer"
-              className="group flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border border-[var(--z-border)] bg-[var(--z-surface)] hover:bg-[var(--z-surface-elevated)] hover:border-[var(--z-border-strong)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              className="group flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-surface)] hover:bg-[var(--z-surface-elevated)] hover:border-[var(--z-border-strong)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               <div className="min-w-0 flex items-center gap-2.5">
                 <span
                   aria-hidden="true"
-                  className="w-6 h-6 rounded-lg bg-[var(--z-accent-soft)] border border-[var(--z-border)] text-[10px] font-semibold text-[var(--z-accent)] flex items-center justify-center shrink-0 uppercase"
+                  className="w-6 h-6 rounded-lg bg-[var(--z-highlight-soft)] border border-[var(--z-border)] text-[10px] font-semibold text-[var(--z-accent)] flex items-center justify-center shrink-0 uppercase"
                 >
                   {(src.domain || src.title || '?').charAt(0)}
                 </span>
@@ -196,7 +213,7 @@ function SearchGroundingFooter({ webSearch }: { webSearch: WebSearchMetadata | u
                   )}
                 </div>
               </div>
-              <ExternalLink className="w-3.5 h-3.5 text-[var(--z-text-muted)] group-hover:text-[var(--z-accent)] shrink-0 transition-colors" />
+              <ExternalLink className="w-3.5 h-3.5 text-[var(--z-text-muted)] group-hover:text-[var(--z-accent)] shrink-0 transition-colors duration-150" />
             </a>
           ))}
         </div>
@@ -238,18 +255,18 @@ function GeneratedImageCard({
   };
 
   return (
-    <div className="mb-3 rounded-xl overflow-hidden border border-[var(--z-border)] bg-[var(--z-surface-elevated)] shadow-xs">
-      <div className="flex items-center justify-center bg-[var(--z-code-bg)] p-2.5">
+    <div className="mb-3.5 rounded-2xl overflow-hidden border border-[var(--z-border)] bg-[var(--z-surface-elevated)] shadow-[var(--z-shadow-card)]">
+      <div className="flex items-center justify-center bg-[var(--z-code-bg)] p-3">
         <img
           src={image.signed_url}
           alt={image.prompt}
-          className="w-full max-w-lg max-h-[500px] object-contain rounded-lg"
+          className="w-full max-w-lg max-h-[500px] object-contain rounded-xl"
           loading="lazy"
         />
       </div>
-      <div className="px-3.5 py-2.5 border-t border-[var(--z-border)] flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="px-4 py-3 border-t border-[var(--z-border)] flex flex-wrap items-center justify-between gap-2.5 text-xs">
         <div className="min-w-0 flex items-center gap-2 text-[var(--z-text-secondary)]">
-          <span className="px-2 py-0.5 rounded-md bg-[var(--z-accent-soft)] border border-[var(--z-border)] text-[11px] font-medium text-[var(--z-text-primary)] shrink-0">
+          <span className="px-2 py-0.5 rounded-md bg-[var(--z-highlight-soft)] border border-[var(--z-border)] text-[11px] font-medium text-[var(--z-text-primary)] shrink-0">
             {image.aspect_ratio}
           </span>
           <span className="truncate" title={image.prompt}>
@@ -262,7 +279,7 @@ function GeneratedImageCard({
             disabled={downloading}
             onClick={() => void handleDownload()}
             aria-label="Download generated image"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--z-border)] bg-[var(--z-input-bg)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-[var(--z-text-primary)] font-medium transition-all disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--z-border)] bg-[var(--z-input-bg)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-[var(--z-text-primary)] font-medium transition-all duration-150 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             {downloading ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--z-accent)]" />
@@ -277,7 +294,7 @@ function GeneratedImageCard({
               disabled={isStreaming}
               onClick={() => onEditImage(image)}
               aria-label="Edit generated image"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] font-medium transition-all disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] font-medium transition-all duration-150 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               <Wand2 className="w-3.5 h-3.5" />
               <span>Edit</span>
@@ -293,10 +310,22 @@ function AssistantActions({
   message,
   isStreaming,
   onRegenerate,
+  voiceEnabled = false,
+  voicePlayback,
+  onPlayVoice,
+  onPauseVoice,
+  onResumeVoice,
+  onStopVoice,
 }: {
   message: ChatMessage;
   isStreaming: boolean;
   onRegenerate: (id: string) => void;
+  voiceEnabled?: boolean;
+  voicePlayback?: VoicePlaybackState;
+  onPlayVoice?: (message: ChatMessage) => void;
+  onPauseVoice?: () => void;
+  onResumeVoice?: () => void;
+  onStopVoice?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   const timeLabel = formatMessageTime(message.created_at);
@@ -313,51 +342,161 @@ function AssistantActions({
 
   if (message.status === 'streaming') return null;
 
+  const showVoiceControls = Boolean(voiceEnabled && message.content.trim());
+  const isVoiceTarget = voicePlayback?.messageId === message.id;
+  const voiceStatus = isVoiceTarget ? voicePlayback?.status ?? 'idle' : 'idle';
+
   return (
-    <div className="flex flex-wrap items-center gap-1.5 mt-3 pt-2.5 border-t border-[var(--z-border)] text-xs text-[var(--z-text-muted)]">
-      {message.content && (
+    <div className="mt-3.5 pt-3 border-t border-[var(--z-border)]">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--z-text-muted)]">
+        {message.content && (
+          <button
+            type="button"
+            onClick={handleCopy}
+            aria-label="Copy response"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          >
+            {copied ? (
+              <>
+                <Check className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                <span className="text-[var(--z-accent)] font-medium">Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3.5 h-3.5" />
+                <span>Copy</span>
+              </>
+            )}
+          </button>
+        )}
+
+        {showVoiceControls && (
+          <>
+            {voiceStatus === 'loading' ? (
+              <div className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--z-border)] bg-[var(--z-input-bg)] text-[var(--z-text-primary)] font-medium">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--z-accent)]" />
+                  <span>Loading audio...</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onStopVoice?.()}
+                  aria-label="Cancel voice playback"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--z-border)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancel</span>
+                </button>
+              </div>
+            ) : voiceStatus === 'playing' ? (
+              <div className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="inline-flex items-center gap-[2px] px-2 py-1 rounded-lg bg-[var(--z-highlight-soft)] border border-[var(--z-border)] h-6"
+                >
+                  <span className="w-[2px] h-1.5 rounded-full bg-[var(--z-accent)] animate-pulse" />
+                  <span className="w-[2px] h-3 rounded-full bg-[var(--z-highlight)] animate-pulse [animation-delay:120ms]" />
+                  <span className="w-[2px] h-2.5 rounded-full bg-[var(--z-accent)] animate-pulse [animation-delay:240ms]" />
+                  <span className="w-[2px] h-3.5 rounded-full bg-[var(--z-highlight)] animate-pulse [animation-delay:90ms]" />
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onPauseVoice?.()}
+                  aria-label="Pause voice playback"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <Pause className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                  <span>Pause</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStopVoice?.()}
+                  aria-label="Stop voice playback"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--z-border)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Stop</span>
+                </button>
+              </div>
+            ) : voiceStatus === 'paused' ? (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onResumeVoice?.()}
+                  aria-label="Resume voice playback"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <Play className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                  <span>Resume</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStopVoice?.()}
+                  aria-label="Stop voice playback"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--z-border)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Stop</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onPlayVoice?.(message)}
+                aria-label="Play voice response"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              >
+                <Volume2 className="w-3.5 h-3.5" />
+                <span>Listen</span>
+              </button>
+            )}
+          </>
+        )}
+
         <button
           type="button"
-          onClick={handleCopy}
-          aria-label="Copy response"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          disabled={isStreaming}
+          onClick={() => onRegenerate(message.id)}
+          aria-label="Regenerate response"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] disabled:opacity-40 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
         >
-          {copied ? (
-            <>
-              <Check className="w-3.5 h-3.5 text-[var(--z-accent)]" />
-              <span className="text-[var(--z-accent)] font-medium">Copied</span>
-            </>
-          ) : (
-            <>
-              <Copy className="w-3.5 h-3.5" />
-              <span>Copy</span>
-            </>
-          )}
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>Regenerate</span>
         </button>
-      )}
-      <button
-        type="button"
-        disabled={isStreaming}
-        onClick={() => onRegenerate(message.id)}
-        aria-label="Regenerate response"
-        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] disabled:opacity-40 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
-      >
-        <RotateCcw className="w-3.5 h-3.5" />
-        <span>Regenerate</span>
-      </button>
 
-      <div className="ml-auto flex items-center gap-2">
-        {timeLabel && (
-          <time dateTime={message.created_at} className="text-[11px] tabular-nums text-[var(--z-text-muted)]">
-            {timeLabel}
-          </time>
-        )}
-        {message.model && (
-          <span className="px-2 py-0.5 rounded-md text-[11px] font-mono text-[var(--z-text-secondary)] bg-[var(--z-accent-soft)] border border-[var(--z-border)]">
-            {message.model}
-          </span>
-        )}
+        <div className="ml-auto flex items-center gap-2">
+          {timeLabel && (
+            <time dateTime={message.created_at} className="text-[11px] tabular-nums text-[var(--z-text-muted)]">
+              {timeLabel}
+            </time>
+          )}
+          {message.model && (
+            <span className="px-2 py-0.5 rounded-md text-[11px] font-mono text-[var(--z-text-secondary)] bg-[var(--z-highlight-soft)] border border-[var(--z-border)]">
+              {message.model}
+            </span>
+          )}
+        </div>
       </div>
+
+      {showVoiceControls && isVoiceTarget && voiceStatus === 'error' && voicePlayback?.error && (
+        <div
+          role="alert"
+          className="mt-2.5 rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] px-3 py-2 text-xs text-[var(--z-text-primary)] flex items-center justify-between gap-2"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[var(--z-highlight)]" />
+            <span className="break-words">{voicePlayback.error}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => onStopVoice?.()}
+            aria-label="Dismiss voice playback error"
+            className="p-0.5 rounded text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -373,6 +512,12 @@ export function MessageList({
   onRegenerate,
   onEditImage,
   onDownloadImage,
+  voiceEnabled,
+  voicePlayback,
+  onPlayVoice,
+  onPauseVoice,
+  onResumeVoice,
+  onStopVoice,
 }: MessageListProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -382,13 +527,13 @@ export function MessageList({
 
   if (loading) {
     return (
-      <div className="flex-1 overflow-y-auto px-4 py-8">
-        <div className="max-w-3xl mx-auto space-y-5" aria-label="Loading conversation">
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-8">
+        <div className="max-w-3xl mx-auto space-y-6" aria-label="Loading conversation">
           {[1, 2, 3].map((i) => (
             <div key={i} className={`flex ${i % 2 === 1 ? 'justify-end' : 'justify-start'}`}>
               <div
                 className={`h-14 w-2/3 rounded-2xl border border-[var(--z-border)] animate-pulse ${
-                  i % 2 === 1 ? 'bg-[var(--z-surface-solid)]/25' : 'bg-[var(--z-surface)]'
+                  i % 2 === 1 ? 'bg-[var(--z-surface-elevated)]' : 'z-glass-panel'
                 }`}
               />
             </div>
@@ -401,15 +546,15 @@ export function MessageList({
   if (error && messages.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center p-6">
-        <div className="z-glass-elevated max-w-md w-full rounded-2xl p-6 text-center space-y-3.5 border-[var(--z-border-strong)]">
-          <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--z-amber-soft)] border border-[var(--z-border-strong)] flex items-center justify-center">
-            <AlertCircle className="w-5 h-5 text-[var(--z-amber)]" />
+        <div className="z-glass-elevated max-w-md w-full rounded-2xl p-6 text-center space-y-4 border-[var(--z-border-strong)]">
+          <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--z-highlight-soft)] border border-[var(--z-border-strong)] flex items-center justify-center">
+            <AlertCircle className="w-5 h-5 text-[var(--z-highlight)]" />
           </div>
           <p className="text-sm text-[var(--z-text-primary)] leading-relaxed">{error}</p>
           <button
             type="button"
             onClick={onRetryLoad}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] text-sm font-semibold shadow-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] text-sm font-semibold shadow-[var(--z-shadow-card)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             <RefreshCw className="w-4 h-4" />
             <span>Retry</span>
@@ -421,14 +566,14 @@ export function MessageList({
 
   if (messages.length === 0) {
     return (
-      <div className="flex-1 overflow-y-auto flex items-center justify-center px-4 sm:px-6 py-10">
-        <div className="max-w-2xl w-full text-center space-y-8 z-fade-up">
-          <div className="space-y-3.5">
+      <div className="flex-1 overflow-y-auto flex items-center justify-center px-4 sm:px-6 py-12">
+        <div className="max-w-2xl w-full text-center space-y-10 z-fade-up">
+          <div className="space-y-4">
             <div className="inline-flex flex-col items-center gap-4">
               <BrandMark size="xl" glow />
             </div>
 
-            <h2 className="text-3xl sm:text-[34px] font-semibold tracking-tight text-[var(--z-text-primary)]">
+            <h2 className="text-3xl sm:text-[36px] font-semibold tracking-tight text-[var(--z-text-primary)]">
               What can I help you with?
             </h2>
             <p className="text-sm sm:text-base text-[var(--z-text-secondary)] max-w-md mx-auto leading-relaxed">
@@ -436,7 +581,7 @@ export function MessageList({
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-left">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
             {STARTER_PROMPTS.map((item) => {
               const Icon = item.icon;
               return (
@@ -444,15 +589,15 @@ export function MessageList({
                   key={item.title}
                   type="button"
                   onClick={() => onSelectPrompt(item.prompt)}
-                  className="z-glass-panel group relative p-4 rounded-2xl hover:bg-[var(--z-surface-elevated)] hover:-translate-y-0.5 hover:border-[var(--z-border-strong)] transition-all duration-200 text-left space-y-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="z-glass-panel group relative p-5 rounded-2xl hover:bg-[var(--z-surface-elevated)] hover:-translate-y-0.5 hover:border-[var(--z-border-strong)] hover:shadow-[var(--z-shadow)] transition-all duration-200 text-left space-y-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <div className="flex items-center justify-between">
-                    <div className="w-8 h-8 rounded-xl bg-[var(--z-accent-soft)] border border-[var(--z-border)] group-hover:border-[var(--z-border-strong)] flex items-center justify-center text-[var(--z-accent)] transition-colors">
+                    <div className="w-9 h-9 rounded-xl bg-[var(--z-highlight-soft)] border border-[var(--z-border)] group-hover:border-[var(--z-border-strong)] group-hover:bg-[var(--z-accent-soft)] flex items-center justify-center text-[var(--z-accent)] transition-colors duration-150">
                       <Icon className="w-4 h-4" />
                     </div>
-                    <ArrowUpRight className="w-4 h-4 text-[var(--z-text-muted)] group-hover:text-[var(--z-accent)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all" />
+                    <ArrowUpRight className="w-4 h-4 text-[var(--z-text-muted)] group-hover:text-[var(--z-accent)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all duration-150" />
                   </div>
-                  <div className="space-y-0.5">
+                  <div className="space-y-1">
                     <p className="text-sm font-semibold text-[var(--z-text-primary)]">
                       {item.title}
                     </p>
@@ -470,8 +615,8 @@ export function MessageList({
   }
 
   return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-7">
-      <div className="max-w-3xl mx-auto space-y-6" aria-live="polite">
+    <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-8">
+      <div className="max-w-3xl mx-auto space-y-7" aria-live="polite">
         {messages.map((msg) => {
           const isUser = msg.role === 'user';
           const webSearch = msg.metadata?.web_search;
@@ -481,8 +626,8 @@ export function MessageList({
 
           if (isUser) {
             return (
-              <div key={msg.id} className="flex flex-col items-end gap-1 z-fade-up">
-                <div className="max-w-[82%] sm:max-w-[70%] rounded-2xl rounded-br-sm px-4 py-2.5 bg-[var(--z-user-bg)] text-[var(--z-user-text)] border border-[var(--z-border-strong)] text-[15px] leading-relaxed whitespace-pre-wrap shadow-[var(--z-shadow-card)]">
+              <div key={msg.id} className="flex flex-col items-end gap-1.5 z-fade-up">
+                <div className="max-w-[82%] sm:max-w-[70%] rounded-2xl rounded-br-sm px-4 sm:px-5 py-3 bg-[var(--z-user-bg)] text-[var(--z-user-text)] border border-[var(--z-border)] text-[15px] leading-relaxed whitespace-pre-wrap shadow-[var(--z-shadow-card)]">
                   {msg.content}
                 </div>
                 {userTime && (
@@ -498,16 +643,16 @@ export function MessageList({
           }
 
           return (
-            <div key={msg.id} className="flex items-start gap-3 z-fade-up">
-              <BrandMark size="sm" className="mt-0.5" />
+            <div key={msg.id} className="flex items-start gap-3.5 z-fade-up">
+              <BrandMark size="sm" className="mt-1" />
 
-              <div className="z-glass-panel flex-1 min-w-0 rounded-2xl px-4 sm:px-5 py-3.5">
+              <div className="z-glass-panel flex-1 min-w-0 rounded-2xl px-5 sm:px-6 py-4">
                 {msg.status === 'streaming' && webSearch?.status === 'searching' && (
                   <div
                     role="status"
-                    className="mb-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--z-accent-soft)] border border-[var(--z-border)] text-xs font-medium text-[var(--z-text-primary)]"
+                    className="mb-3.5 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--z-highlight-soft)] border border-[var(--z-border)] text-xs font-medium text-[var(--z-text-primary)]"
                   >
-                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-amber)] animate-pulse" />
+                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] animate-pulse" />
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--z-accent)]" />
                     <span>Searching the web...</span>
                   </div>
@@ -516,12 +661,12 @@ export function MessageList({
                 {msg.status === 'streaming' && imageGenStatus?.status === 'generating' && (
                   <div
                     role="status"
-                    className="mb-3 rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-surface-elevated)] px-4 py-3.5 flex items-center gap-3 text-xs font-medium text-[var(--z-text-primary)]"
+                    className="mb-3.5 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--z-surface-elevated)] px-4 py-3.5 flex items-center gap-3 text-xs font-medium text-[var(--z-text-primary)]"
                   >
                     <Loader2 className="w-4 h-4 animate-spin text-[var(--z-accent)] shrink-0" />
                     <div className="min-w-0 space-y-0.5">
                       <p className="font-semibold flex items-center gap-1.5">
-                        <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-amber)] animate-pulse" />
+                        <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] animate-pulse" />
                         <span>Generating image with Gemini...</span>
                       </p>
                       <p className="text-[11px] text-[var(--z-text-muted)] truncate">
@@ -532,11 +677,11 @@ export function MessageList({
                 )}
 
                 {msg.status === 'streaming' && !msg.content && !imageGenStatus && (
-                  <div className="py-1.5 flex items-center gap-3 text-sm text-[var(--z-text-muted)]">
+                  <div className="py-2 flex items-center gap-3 text-sm text-[var(--z-text-muted)]">
                     <span className="inline-flex gap-1.5 items-center">
                       <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] animate-bounce" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-amber)] opacity-85 animate-bounce [animation-delay:0.15s]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] opacity-60 animate-bounce [animation-delay:0.3s]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] opacity-80 animate-bounce [animation-delay:0.15s]" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] opacity-55 animate-bounce [animation-delay:0.3s]" />
                     </span>
                     <span className="text-xs text-[var(--z-text-secondary)]">
                       {retryNotice || 'Generating response...'}
@@ -562,16 +707,16 @@ export function MessageList({
                 <SearchGroundingFooter webSearch={webSearch} />
 
                 {msg.status === 'stopped' && (
-                  <span className="inline-flex items-center gap-1.5 mt-2.5 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-[var(--z-surface-elevated)] border border-[var(--z-border)] text-[var(--z-text-muted)]">
-                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-amber)]" />
+                  <span className="inline-flex items-center gap-1.5 mt-3 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-[var(--z-surface-elevated)] border border-[var(--z-border)] text-[var(--z-text-muted)]">
+                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)]" />
                     <span>Generation stopped</span>
                   </span>
                 )}
 
                 {msg.status === 'error' && (
-                  <div className="mt-2.5 rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-amber-soft)] px-3.5 py-2.5 text-xs text-[var(--z-text-primary)] flex items-center justify-between gap-2">
+                  <div className="mt-3 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] px-4 py-3 text-xs text-[var(--z-text-primary)] flex items-center justify-between gap-2.5">
                     <span className="flex items-center gap-2 min-w-0">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[var(--z-amber)]" />
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[var(--z-highlight)]" />
                       <span>
                         {(typeof msg.metadata?.error_message === 'string' && msg.metadata.error_message) ||
                           'Failed to generate response.'}
@@ -581,7 +726,7 @@ export function MessageList({
                       type="button"
                       disabled={isStreaming}
                       onClick={() => onRegenerate(msg.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--z-surface-elevated)] border border-[var(--z-border)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-[var(--z-text-primary)] font-medium shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-40"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--z-surface-elevated)] border border-[var(--z-border)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-[var(--z-text-primary)] font-medium shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-40"
                     >
                       <RotateCcw className="w-3 h-3 text-[var(--z-accent)]" />
                       <span>Retry</span>
@@ -593,6 +738,12 @@ export function MessageList({
                   message={msg}
                   isStreaming={isStreaming}
                   onRegenerate={onRegenerate}
+                  voiceEnabled={voiceEnabled}
+                  voicePlayback={voicePlayback}
+                  onPlayVoice={onPlayVoice}
+                  onPauseVoice={onPauseVoice}
+                  onResumeVoice={onResumeVoice}
+                  onStopVoice={onStopVoice}
                 />
               </div>
             </div>

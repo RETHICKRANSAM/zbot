@@ -30,14 +30,14 @@ export function BrandMark({ size = 'sm', glow = false, className = '' }: BrandMa
       {glow && (
         <div
           aria-hidden="true"
-          className="absolute -inset-2 rounded-3xl bg-[#D8BD91]/25 dark:bg-[#D8BD91]/20 blur-xl z-glow-pulse pointer-events-none"
+          className="absolute -inset-2 rounded-3xl bg-[#C8C8C8]/25 dark:bg-[#C8C8C8]/18 blur-xl z-glow-pulse pointer-events-none"
         />
       )}
       <div
         aria-hidden="true"
-        className={`relative inline-flex items-center justify-center overflow-hidden bg-gradient-to-br from-[#5B4035] to-[#3B2820] border border-[#D8BD91]/35 shadow-[0_8px_22px_-6px_rgba(24,14,10,0.45)] ring-1 ring-inset ring-[#D8BD91]/15 ${SIZE_CLASSES[size]}`}
+        className={`relative inline-flex items-center justify-center overflow-hidden bg-gradient-to-br from-[#303030] to-[#191919] border border-[#C8C8C8]/25 shadow-[0_8px_22px_-6px_rgba(9,9,9,0.55)] ring-1 ring-inset ring-[#C8C8C8]/15 ${SIZE_CLASSES[size]}`}
       >
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_28%_20%,rgba(216,189,145,0.22),transparent_60%)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_28%_20%,rgba(200,200,200,0.20),transparent_60%)]" />
         <svg
           viewBox="0 0 24 24"
           fill="none"
@@ -46,9 +46,9 @@ export function BrandMark({ size = 'sm', glow = false, className = '' }: BrandMa
         >
           <defs>
             <linearGradient id={gradId} x1="4" y1="6" x2="20" y2="18" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="#FAF4EC" />
-              <stop offset="55%" stopColor="#D8BD91" />
-              <stop offset="100%" stopColor="#C9A875" />
+              <stop offset="0%" stopColor="#F5F5F5" />
+              <stop offset="55%" stopColor="#C8C8C8" />
+              <stop offset="100%" stopColor="#999999" />
             </linearGradient>
           </defs>
           <path
@@ -58,8 +58,8 @@ export function BrandMark({ size = 'sm', glow = false, className = '' }: BrandMa
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          <circle cx="17.75" cy="7" r="1.35" fill="#D8BD91" />
-          <circle cx="6.5" cy="17" r="1.15" fill="#B76532" />
+          <circle cx="17.75" cy="7" r="1.35" fill="#F5F5F5" />
+          <circle cx="6.5" cy="17" r="1.15" fill="#999999" />
         </svg>
       </div>
     </div>

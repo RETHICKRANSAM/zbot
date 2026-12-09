@@ -25,8 +25,8 @@ function CodeBlock({ language, rawText, children }: CodeBlockProps) {
   };
 
   return (
-    <div className="my-3.5 rounded-xl overflow-hidden border border-[var(--z-border)] bg-[var(--z-code-bg)] shadow-xs">
-      <div className="flex items-center justify-between px-3.5 py-2 border-b border-[var(--z-border)] bg-[var(--z-code-header)] text-xs text-[var(--z-text-secondary)]">
+    <div className="my-4 rounded-2xl overflow-hidden border border-[var(--z-border)] bg-[var(--z-code-bg)] shadow-[var(--z-shadow-card)]">
+      <div className="flex items-center justify-between px-4 py-2.5 border-b border-[var(--z-border)] bg-[var(--z-code-header)] text-xs text-[var(--z-text-secondary)]">
         <div className="flex items-center gap-2">
           <Code2 className="w-3.5 h-3.5 text-[var(--z-accent)]" />
           <span className="font-mono font-medium lowercase text-[var(--z-text-primary)]">
@@ -37,7 +37,7 @@ function CodeBlock({ language, rawText, children }: CodeBlockProps) {
           type="button"
           onClick={handleCopy}
           aria-label="Copy code block"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
         >
           {copied ? (
             <>
@@ -73,13 +73,13 @@ interface MarkdownRendererProps {
 
 export function MarkdownRenderer({ content }: MarkdownRendererProps) {
   return (
-    <div className="prose-container text-[15px] leading-[1.7] break-words space-y-3 text-[var(--z-text-primary)]">
+    <div className="prose-container text-[15px] leading-[1.72] break-words space-y-3.5 text-[var(--z-text-primary)]">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeSanitize, [rehypeHighlight, { detect: true, ignoreMissing: true }]]}
         components={{
           p: ({ children }) => (
-            <p className="leading-[1.7] text-[var(--z-text-primary)] last:mb-0">{children}</p>
+            <p className="leading-[1.72] text-[var(--z-text-primary)] last:mb-0">{children}</p>
           ),
           ul: ({ children }) => (
             <ul className="list-disc pl-5 space-y-1.5 marker:text-[var(--z-accent)]">
@@ -91,25 +91,25 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
               {children}
             </ol>
           ),
-          li: ({ children }) => <li className="leading-[1.65]">{children}</li>,
+          li: ({ children }) => <li className="leading-[1.68]">{children}</li>,
           h1: ({ children }) => (
-            <h1 className="text-xl font-semibold tracking-tight text-[var(--z-text-primary)] mt-5 mb-2">
+            <h1 className="text-xl font-semibold tracking-tight text-[var(--z-text-primary)] mt-6 mb-2.5">
               {children}
             </h1>
           ),
           h2: ({ children }) => (
-            <h2 className="text-lg font-semibold tracking-tight text-[var(--z-text-primary)] mt-4 mb-1.5">
+            <h2 className="text-lg font-semibold tracking-tight text-[var(--z-text-primary)] mt-5 mb-2">
               {children}
             </h2>
           ),
           h3: ({ children }) => (
-            <h3 className="text-base font-semibold tracking-tight text-[var(--z-text-primary)] mt-3.5 mb-1">
+            <h3 className="text-base font-semibold tracking-tight text-[var(--z-text-primary)] mt-4 mb-1.5">
               {children}
             </h3>
           ),
-          hr: () => <hr className="my-4 border-0 border-t border-[var(--z-border)]" />,
+          hr: () => <hr className="my-5 border-0 border-t border-[var(--z-border)]" />,
           blockquote: ({ children }) => (
-            <blockquote className="border-l-2 border-[var(--z-accent)] bg-[var(--z-accent-soft)] py-2 pr-3.5 pl-4 rounded-r-xl italic text-[var(--z-text-secondary)]">
+            <blockquote className="border-l-2 border-[var(--z-accent)] bg-[var(--z-highlight-soft)] py-2.5 pr-4 pl-4 rounded-r-xl italic text-[var(--z-text-secondary)]">
               {children}
             </blockquote>
           ),
@@ -118,13 +118,13 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
               href={href}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-[var(--z-accent)] underline decoration-[var(--z-border-strong)] underline-offset-3 hover:decoration-[var(--z-accent)] hover:opacity-85 transition-all"
+              className="text-[var(--z-accent)] underline decoration-[var(--z-border-strong)] underline-offset-3 hover:text-[var(--z-text-primary)] hover:decoration-[var(--z-accent)] transition-colors duration-150"
             >
               {children}
             </a>
           ),
           table: ({ children }) => (
-            <div className="overflow-x-auto my-3 rounded-xl border border-[var(--z-border)] bg-[var(--z-code-bg)]">
+            <div className="overflow-x-auto my-4 rounded-2xl border border-[var(--z-border)] bg-[var(--z-code-bg)] shadow-[var(--z-shadow-card)]">
               <table className="min-w-full border-collapse text-sm">{children}</table>
             </div>
           ),
@@ -134,12 +134,12 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
             </tr>
           ),
           th: ({ children }) => (
-            <th className="border-b border-r last:border-r-0 border-[var(--z-border)] bg-[var(--z-code-header)] px-3.5 py-2 text-left font-semibold text-[var(--z-text-primary)]">
+            <th className="border-b border-r last:border-r-0 border-[var(--z-border)] bg-[var(--z-code-header)] px-4 py-2.5 text-left font-semibold text-[var(--z-text-primary)]">
               {children}
             </th>
           ),
           td: ({ children }) => (
-            <td className="border-b border-r last:border-r-0 border-[var(--z-border)] px-3.5 py-2 text-[var(--z-text-primary)]">
+            <td className="border-b border-r last:border-r-0 border-[var(--z-border)] px-4 py-2.5 text-[var(--z-text-primary)]">
               {children}
             </td>
           ),
@@ -161,7 +161,7 @@ export function MarkdownRenderer({ content }: MarkdownRendererProps) {
 
             return (
               <code
-                className="px-1.5 py-0.5 rounded-md bg-[var(--z-accent-soft)] border border-[var(--z-border)] font-mono text-[13px] text-[var(--z-text-primary)]"
+                className="px-1.5 py-0.5 rounded-md bg-[var(--z-highlight-soft)] border border-[var(--z-border)] font-mono text-[13px] text-[var(--z-text-primary)]"
                 {...props}
               >
                 {children}
