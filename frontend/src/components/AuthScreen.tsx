@@ -34,6 +34,15 @@ function GoogleLogo() {
   );
 }
 
+function getAuthRedirectUrl(): string {
+  const baseUrl = import.meta.env.BASE_URL || '/';
+  if (baseUrl !== '/') {
+    const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+    return `${window.location.origin}${normalizedBase}`;
+  }
+  return window.location.origin;
+}
+
 function mapAuthCallbackError(errorCode: string | null, errorDesc: string | null): {
   message: string;
   needsConfirm: boolean;
@@ -187,7 +196,7 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
           email: trimmedEmail,
           password,
           options: {
-            emailRedirectTo: window.location.origin,
+            emailRedirectTo: getAuthRedirectUrl(),
           },
         });
         if (signUpErr) {
@@ -225,7 +234,7 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
       const { error: oauthErr } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
-          redirectTo: window.location.origin,
+          redirectTo: getAuthRedirectUrl(),
           queryParams: {
             prompt: 'select_account',
           },
@@ -253,7 +262,7 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
         type: 'signup',
         email: email.trim(),
         options: {
-          emailRedirectTo: window.location.origin,
+          emailRedirectTo: getAuthRedirectUrl(),
         },
       });
       if (resendErr) {
