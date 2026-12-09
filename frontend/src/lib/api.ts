@@ -1,0 +1,306 @@
+import type {
+  Conversation,
+  ConversationDetail,
+  ImageAspectRatio,
+  ImageEditResponse,
+  ImageHistoryResponse,
+  ImageRecord,
+  PublicConfig,
+  StreamCallbacks,
+  UpdateSettingsPayload,
+  UserSettings,
+} from '../types/api';
+
+const API_BASE = ((import.meta.env.VITE_API_BASE_URL as string | undefined) || 'http://localhost:8000').replace(
+  /\/+$/,
+  ''
+);
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function parseError(res: Response): Promise<ApiError> {
+  try {
+    const data = await res.json();
+    if (data?.error?.message) {
+      return new ApiError(res.status, data.error.code || `http_${res.status}`, data.error.message);
+    }
+    if (typeof data?.detail === 'string') {
+      return new ApiError(res.status, `http_${res.status}`, data.detail);
+    }
+  } catch {
+    // ignore json parse errors
+  }
+  return new ApiError(res.status, `http_${res.status}`, `Request failed with status ${res.status}`);
+}
+
+async function requestJson<T>(
+  path: string,
+  options: RequestInit & { token?: string | null } = {}
+): Promise<T> {
+  const { token, headers: extraHeaders, ...rest } = options;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(extraHeaders as Record<string, string> | undefined),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, { ...rest, headers });
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return (await res.json()) as T;
+}
+
+export async function fetchPublicConfig(): Promise<PublicConfig> {
+  return requestJson<PublicConfig>('/api/config');
+}
+
+export async function fetchSettings(token: string): Promise<UserSettings> {
+  return requestJson<UserSettings>('/api/settings', { token });
+}
+
+export async function updateSettings(
+  token: string,
+  payload: UpdateSettingsPayload
+): Promise<UserSettings> {
+  return requestJson<UserSettings>('/api/settings', {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listConversations(token: string, query?: string): Promise<Conversation[]> {
+  const qs = query && query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+  return requestJson<Conversation[]>(`/api/conversations${qs}`, { token });
+}
+
+export async function createConversation(token: string, title = 'New Chat'): Promise<Conversation> {
+  return requestJson<Conversation>('/api/conversations', {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ title }),
+  });
+}
+
+export async function getConversationDetail(
+  token: string,
+  conversationId: string
+): Promise<ConversationDetail> {
+  return requestJson<ConversationDetail>(`/api/conversations/${encodeURIComponent(conversationId)}`, {
+    token,
+  });
+}
+
+export async function renameConversation(
+  token: string,
+  conversationId: string,
+  title: string
+): Promise<Conversation> {
+  return requestJson<Conversation>(`/api/conversations/${encodeURIComponent(conversationId)}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify({ title }),
+  });
+}
+
+export async function deleteConversation(token: string, conversationId: string): Promise<void> {
+  return requestJson<void>(`/api/conversations/${encodeURIComponent(conversationId)}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function stopChatStream(
+  token: string,
+  conversationId: string,
+  messageId: string
+): Promise<{ message_id: string; status: string; content: string }> {
+  return requestJson('/api/chat/stop', {
+    method: 'POST',
+    token,
+    body: JSON.stringify({ conversation_id: conversationId, message_id: messageId }),
+  });
+}
+
+export async function streamChat(
+  token: string,
+  payload: {
+    conversation_id?: string | null;
+    content?: string;
+    regenerate?: boolean;
+    target_message_id?: string;
+    web_search?: boolean;
+  },
+  callbacks: StreamCallbacks,
+  signal: AbortSignal
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/chat/stream`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+
+  if (!res.body) {
+    throw new ApiError(500, 'stream_unavailable', 'Streaming response body was unavailable.');
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  const dispatchEvent = (block: string) => {
+    const trimmed = block.trim();
+    if (!trimmed) return;
+
+    let eventName = 'message';
+    const dataLines: string[] = [];
+
+    for (const line of trimmed.split(/\r?\n/)) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+
+    if (dataLines.length === 0) return;
+    const rawData = dataLines.join('\n');
+    const parsed = JSON.parse(rawData);
+
+    if (eventName === 'meta') callbacks.onMeta(parsed);
+    else if (eventName === 'retry') callbacks.onRetry(parsed);
+    else if (eventName === 'search_status') callbacks.onSearchStatus?.(parsed);
+    else if (eventName === 'image_status') callbacks.onImageStatus?.(parsed);
+    else if (eventName === 'delta') callbacks.onDelta(parsed);
+    else if (eventName === 'done') callbacks.onDone(parsed);
+    else if (eventName === 'error') callbacks.onError(parsed);
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      if (buffer.trim()) {
+        dispatchEvent(buffer);
+      }
+      break;
+    }
+
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split(/\r?\n\r?\n/);
+    buffer = parts.pop() || '';
+    for (const part of parts) {
+      dispatchEvent(part);
+    }
+  }
+}
+
+export async function generateImage(
+  token: string,
+  payload: {
+    prompt: string;
+    aspect_ratio: ImageAspectRatio;
+    conversation_id?: string | null;
+    model?: string;
+    save_to_chat?: boolean;
+    create_user_message?: boolean;
+    replace_message_id?: string | null;
+  }
+): Promise<ImageRecord> {
+  return requestJson<ImageRecord>('/api/images/generate', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function editImage(
+  token: string,
+  payload: {
+    prompt: string;
+    aspect_ratio: ImageAspectRatio;
+    conversation_id?: string | null;
+    source_image_id?: string | null;
+    model?: string;
+    file?: File | null;
+  }
+): Promise<ImageEditResponse> {
+  const form = new FormData();
+  form.append('prompt', payload.prompt);
+  form.append('aspect_ratio', payload.aspect_ratio);
+  if (payload.conversation_id) form.append('conversation_id', payload.conversation_id);
+  if (payload.source_image_id) form.append('source_image_id', payload.source_image_id);
+  if (payload.model) form.append('model', payload.model);
+  if (payload.file) form.append('file', payload.file);
+
+  const res = await fetch(`${API_BASE}/api/images/edit`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: form,
+  });
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+  return (await res.json()) as ImageEditResponse;
+}
+
+export async function listImageHistory(
+  token: string,
+  options?: { conversation_id?: string | null; limit?: number }
+): Promise<ImageRecord[]> {
+  const params = new URLSearchParams();
+  if (options?.conversation_id) params.set('conversation_id', options.conversation_id);
+  if (options?.limit) params.set('limit', String(options.limit));
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  const data = await requestJson<ImageHistoryResponse>(`/api/images/history${qs}`, { token });
+  return data.images || [];
+}
+
+export async function getImageById(token: string, imageId: string): Promise<ImageRecord> {
+  return requestJson<ImageRecord>(`/api/images/${encodeURIComponent(imageId)}`, { token });
+}
+
+export async function downloadProtectedImage(token: string, image: ImageRecord): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/images/${encodeURIComponent(image.id)}/download`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+  const blob = await res.blob();
+  const ext = image.mime_type === 'image/jpeg' ? 'jpg' : image.mime_type === 'image/webp' ? 'webp' : 'png';
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `z-image-${image.id.slice(0, 8)}.${ext}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
