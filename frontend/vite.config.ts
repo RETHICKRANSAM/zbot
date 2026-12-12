@@ -2,8 +2,8 @@ import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
-export default defineConfig({
-  base: process.env.VITE_BASE_PATH || '/',
+export default defineConfig(({ command, isPreview }) => ({
+  base: command === 'build' || isPreview ? process.env.VITE_BASE_PATH || '/zbot/' : '/',
   envDir: '..',
   plugins: [react(), tailwindcss()],
   server: {
@@ -15,4 +15,4 @@ export default defineConfig({
     globals: true,
     setupFiles: './src/test/setup.ts',
   },
-});
+}));

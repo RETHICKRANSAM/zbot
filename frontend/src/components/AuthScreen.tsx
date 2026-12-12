@@ -35,11 +35,22 @@ function GoogleLogo() {
 }
 
 function getAuthRedirectUrl(): string {
+  const pathname = window.location.pathname || '/';
   const baseUrl = import.meta.env.BASE_URL || '/';
+
   if (baseUrl !== '/') {
-    const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-    return `${window.location.origin}${normalizedBase}`;
+    const withLeading = baseUrl.startsWith('/') ? baseUrl : `/${baseUrl}`;
+    const normalizedBase = withLeading.endsWith('/') ? withLeading : `${withLeading}/`;
+    const basePrefix = normalizedBase.slice(0, -1);
+    if (pathname === basePrefix || pathname.startsWith(normalizedBase)) {
+      return `${window.location.origin}${normalizedBase}`;
+    }
   }
+
+  if (pathname === '/zbot' || pathname.startsWith('/zbot/')) {
+    return `${window.location.origin}/zbot/`;
+  }
+
   return window.location.origin;
 }
 
