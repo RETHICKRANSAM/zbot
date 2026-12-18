@@ -120,3 +120,118 @@ async def test_per_user_rate_limit_enforced(make_test_app) -> None:
         assert r3.json()["error"]["code"] == "rate_limit_exceeded"
 
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_public_config_exposes_non_secret_voice_defaults_and_options(make_test_app) -> None:
+    """/api/config exposes non-secret voice defaults and curated options while keeping Settings defaults safe."""
+    from app.config import Settings
+
+    isolated = Settings(_env_file=None)
+    assert isolated.feature_voice is False
+    assert isolated.elevenlabs_tts_model == "eleven_flash_v2_5"
+    assert isolated.elevenlabs_voice_id == "Xb7hH8MSUJpSbSDYk0k2"
+    assert isolated.elevenlabs_voice_speed_default == pytest.approx(1.0)
+    assert isolated.elevenlabs_voice_stability == pytest.approx(0.55)
+    assert isolated.elevenlabs_voice_similarity == pytest.approx(0.80)
+    assert isolated.elevenlabs_voice_style == pytest.approx(0.10)
+
+    app, client = make_test_app(
+        feature_voice=True,
+        elevenlabs_api_key="sk_test_should_never_leak_config",
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        res = await api.get("/api/config")
+        assert res.status_code == 200
+        assert "sk_test_should_never_leak_config" not in res.text
+        assert "elevenlabs_api_key" not in res.text
+
+        body = res.json()
+        assert body["features"]["voice"] is True
+        assert body["default_voice_id"] == "Xb7hH8MSUJpSbSDYk0k2"
+        assert body["default_voice_language"] == "auto"
+        assert body["default_voice_speed"] == pytest.approx(1.0)
+        assert body["voice_languages"] == ["auto", "english", "tamil", "tanglish"]
+
+        options = body["voice_options"]
+        assert len(options) == 12
+        by_id = {opt["id"]: opt for opt in options}
+        assert by_id["Xb7hH8MSUJpSbSDYk0k2"]["name"] == "Alice"
+        assert by_id["onwK4e9ZLuTAKqWW03F9"]["name"] == "Daniel"
+        assert "onwK4e9Z4UXaKqWW03v9" not in by_id
+
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_voice_settings_persistence_jsonb_merge_and_validation_bounds(make_test_app, store) -> None:
+    """GET/PATCH /api/settings merges voice prefs into profiles.settings JSONB and enforces strict bounds."""
+    app, client = make_test_app(feature_voice=True)
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        # 1. Defaults on initial GET
+        init_res = await api.get("/api/settings", headers=headers)
+        assert init_res.status_code == 200
+        init_body = init_res.json()
+        assert init_body["voice_enabled"] is True
+        assert init_body["voice_id"] == "Xb7hH8MSUJpSbSDYk0k2"
+        assert init_body["voice_language"] == "auto"
+        assert init_body["voice_speed"] == pytest.approx(1.0)
+        assert init_body["voice_auto_detect"] is True
+
+        # 2. Save LLM + web search settings first
+        llm_patch = await api.patch(
+            "/api/settings",
+            json={
+                "model": "gpt-4o",
+                "temperature": 0.25,
+                "system_prompt": "Keep responses structured.",
+                "web_search_enabled": False,
+            },
+            headers=headers,
+        )
+        assert llm_patch.status_code == 200
+
+        # 3. Save voice settings -> merges cleanly without clobbering existing JSONB keys
+        voice_patch = await api.patch(
+            "/api/settings",
+            json={
+                "voice_enabled": False,
+                "voice_id": "SAz9YHcvj6GT2YYXdXww",
+                "voice_language": "Tanglish",
+                "voice_speed": 1.15,
+                "voice_auto_detect": False,
+            },
+            headers=headers,
+        )
+        assert voice_patch.status_code == 200
+        vp = voice_patch.json()
+        assert vp["voice_enabled"] is False
+        assert vp["voice_id"] == "SAz9YHcvj6GT2YYXdXww"
+        assert vp["voice_language"] == "tanglish"
+        assert vp["voice_speed"] == pytest.approx(1.15)
+        assert vp["voice_auto_detect"] is False
+        assert vp["model"] == "gpt-4o"
+        assert vp["temperature"] == pytest.approx(0.25)
+        assert vp["system_prompt"] == "Keep responses structured."
+        assert vp["web_search_enabled"] is False
+
+        # Verify persisted JSONB in profiles.settings
+        saved_jsonb = store.profiles[USER_A_ID]["settings"]
+        assert saved_jsonb["model"] == "gpt-4o"
+        assert saved_jsonb["web_search_enabled"] is False
+        assert saved_jsonb["voice_id"] == "SAz9YHcvj6GT2YYXdXww"
+        assert saved_jsonb["voice_language"] == "tanglish"
+        assert saved_jsonb["voice_speed"] == pytest.approx(1.15)
+
+        # 4. Exact bounds 0.7 and 1.2 pass; out-of-range and invalid IDs/languages return 422
+        assert (await api.patch("/api/settings", json={"voice_speed": 0.7}, headers=headers)).status_code == 200
+        assert (await api.patch("/api/settings", json={"voice_speed": 1.2}, headers=headers)).status_code == 200
+        assert (await api.patch("/api/settings", json={"voice_speed": 0.69}, headers=headers)).status_code == 422
+        assert (await api.patch("/api/settings", json={"voice_speed": 1.21}, headers=headers)).status_code == 422
+        assert (await api.patch("/api/settings", json={"voice_id": "bad voice!"}, headers=headers)).status_code == 422
+        assert (await api.patch("/api/settings", json={"voice_id": "voice/drop"}, headers=headers)).status_code == 422
+        assert (await api.patch("/api/settings", json={"voice_language": "klingon"}, headers=headers)).status_code == 422
+
+    await client.aclose()

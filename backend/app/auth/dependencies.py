@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import logging
 import time
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import httpx
 import jwt
@@ -34,17 +38,51 @@ class AuthenticatedUser:
 
 
 class _JWKSCache:
-    """Short-lived cache for Supabase JWKS public keys."""
+    """Long-lived deduplicated cache for Supabase JWKS public keys."""
 
-    def __init__(self, ttl_seconds: int = 600) -> None:
+    def __init__(self, ttl_seconds: int = 3600) -> None:
         self.ttl_seconds = ttl_seconds
         self._keys: dict[str, Any] = {}
         self._expires_at: float = 0.0
+        self._supabase_url: str = ""
+        self._locks: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
+
+    def _get_loop_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[loop] = lock
+        return lock
+
+    def _pick_key(self, kid: str | None) -> Any | None:
+        if kid and kid in self._keys:
+            return self._keys[kid]
+        if len(self._keys) == 1:
+            return next(iter(self._keys.values()))
+        return None
 
     async def get_signing_key(self, supabase_url: str, kid: str | None, http_client: httpx.AsyncClient) -> Any | None:
+        normalized_url = supabase_url.rstrip("/")
         now = time.monotonic()
-        if now >= self._expires_at or (kid and kid not in self._keys):
-            jwks_url = f"{supabase_url.rstrip('/')}/auth/v1/.well-known/jwks.json"
+        if self._supabase_url == normalized_url and now < self._expires_at:
+            cached = self._pick_key(kid)
+            if cached is not None:
+                return cached
+
+        async with self._get_loop_lock():
+            # Re-check after acquiring lock so concurrent startup requests share a single JWKS fetch.
+            now = time.monotonic()
+            if self._supabase_url != normalized_url:
+                self._keys = {}
+                self._expires_at = 0.0
+                self._supabase_url = normalized_url
+            elif now < self._expires_at:
+                cached = self._pick_key(kid)
+                if cached is not None:
+                    return cached
+
+            jwks_url = f"{normalized_url}/auth/v1/.well-known/jwks.json"
             try:
                 resp = await http_client.get(jwks_url, timeout=5.0)
                 if resp.status_code == 200:
@@ -56,19 +94,62 @@ class _JWKSCache:
                             parsed[key_id] = jwt.PyJWK.from_dict(jwk_dict).key
                     if parsed:
                         self._keys = parsed
-                        self._expires_at = now + self.ttl_seconds
+                        self._expires_at = time.monotonic() + self.ttl_seconds
             except Exception:
                 logger.warning("Failed to refresh Supabase JWKS metadata.")
-                return None
+                return self._pick_key(kid)
 
-        if kid and kid in self._keys:
-            return self._keys[kid]
-        if len(self._keys) == 1:
-            return next(iter(self._keys.values()))
-        return None
+        return self._pick_key(kid)
 
 
 _jwks_cache = _JWKSCache()
+
+
+class _VerifiedTokenCache:
+    """Short-lived LRU cache for Supabase /auth/v1/user fallback lookups, keyed per client + SHA-256 token hash."""
+
+    def __init__(self, max_entries: int = 256, max_ttl_seconds: float = 45.0) -> None:
+        self.max_entries = max_entries
+        self.max_ttl_seconds = max_ttl_seconds
+        self._items: OrderedDict[tuple[int, str], tuple[float, AuthenticatedUser]] = OrderedDict()
+
+    @staticmethod
+    def _make_key(token: str, http_client: httpx.AsyncClient) -> tuple[int, str]:
+        return (id(http_client), hashlib.sha256(token.encode("utf-8")).hexdigest())
+
+    def get(self, token: str, http_client: httpx.AsyncClient) -> AuthenticatedUser | None:
+        key = self._make_key(token, http_client)
+        entry = self._items.get(key)
+        if entry is None:
+            return None
+        expires_at, user = entry
+        if time.monotonic() >= expires_at:
+            self._items.pop(key, None)
+            return None
+        self._items.move_to_end(key)
+        return user
+
+    def put(self, token: str, http_client: httpx.AsyncClient, user: AuthenticatedUser) -> None:
+        ttl = self.max_ttl_seconds
+        try:
+            unverified = jwt.decode(token, options={"verify_signature": False, "verify_exp": False})
+            exp = unverified.get("exp")
+            if isinstance(exp, (int, float)):
+                remaining = float(exp) - time.time() - 5.0
+                if remaining <= 1.0:
+                    return
+                ttl = min(ttl, remaining)
+        except Exception:
+            ttl = min(ttl, 15.0)
+
+        key = self._make_key(token, http_client)
+        self._items[key] = (time.monotonic() + ttl, user)
+        self._items.move_to_end(key)
+        while len(self._items) > self.max_entries:
+            self._items.popitem(last=False)
+
+
+_verified_token_cache = _VerifiedTokenCache()
 
 
 def _sanitize_profile_metadata(meta: Any) -> tuple[str | None, str | None]:
@@ -161,6 +242,10 @@ async def verify_supabase_token(
 
     # 3. Fallback verification directly against Supabase Auth API (/auth/v1/user)
     if settings.supabase_url and settings.supabase_anon_key:
+        cached_user = _verified_token_cache.get(token, http_client)
+        if cached_user is not None:
+            return cached_user
+
         auth_url = f"{settings.supabase_url.rstrip('/')}/auth/v1/user"
         try:
             resp = await http_client.get(
@@ -179,18 +264,23 @@ async def verify_supabase_token(
             ) from exc
 
         if resp.status_code == 200:
-            data = resp.json()
+            try:
+                data = resp.json()
+            except ValueError:
+                data = {}
             user_id = data.get("id")
             if isinstance(user_id, str) and user_id:
                 email = data.get("email") if isinstance(data.get("email"), str) else None
                 full_name, avatar_url = _sanitize_profile_metadata(data.get("user_metadata"))
-                return AuthenticatedUser(
+                user_obj = AuthenticatedUser(
                     id=user_id,
                     email=email,
                     access_token=token,
                     full_name=full_name,
                     avatar_url=avatar_url,
                 )
+                _verified_token_cache.put(token, http_client, user_obj)
+                return user_obj
         raise AppError(status_code=401, code="invalid_token", message="Invalid or expired token.")
 
     raise AppError(

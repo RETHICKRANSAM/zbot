@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
+import threading
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
+from weakref import WeakKeyDictionary
 
 import httpx
 from google import genai
@@ -86,9 +89,9 @@ STANDALONE_NON_REALTIME_PATTERN = re.compile(
     r"python|javascript|typescript|java|c\+\+|rust|golang|sql|html|css|react|"
     r"explain|define|what\s+is\s+(?:a|an)|how\s+does|difference\s+between|solve|calculate|convert|translate|"
     r"poem|story|essay|email|summarize|debug|"
-    r"pannu|pannunga|sollu|sollunga|kathukodu|ezhudhu|samjhao|sikhao|batao|karo|ayudarme|explica|paano"
+    r"pannu|pannunga|sollu|sollunga|kathukodu|kathuko|ezhudhu|samjhao|sikhao|batao|karo|ayudarme|explica|paano"
     r")\b"
-    r"|கற்றுக்கொடு|விளக்கு|सिखाओ|समझाओ|बताओ|اشرح"
+    r"|கற்றுக்கொடு|விளக்கு|சொல்லு|சொல்லுங்கள்|பண்ணு|எழுது|सिखाओ|समझाओ|बताओ|اشرح"
     r")",
     re.IGNORECASE,
 )
@@ -535,8 +538,44 @@ def _extract_gemini_text_and_finish(chunk: Any) -> tuple[str, str | None]:
     return "".join(text_parts), finish_reason
 
 
-def _default_genai_client_factory(api_key: str, timeout_ms: int) -> genai.Client:
-    return genai.Client(
+_GENAI_CLIENT_LOCK = threading.Lock()
+_GENAI_LOOP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, int], genai.Client]] = (
+    WeakKeyDictionary()
+)
+_GENAI_FALLBACK_CLIENTS: dict[tuple[str, int], genai.Client] = {}
+
+
+def _default_genai_client_factory(
+    api_key: str,
+    timeout_ms: int,
+    *,
+    _loop: asyncio.AbstractEventLoop | None = None,
+) -> genai.Client:
+    """Return a reused genai.Client per (event loop, api_key hash, timeout_ms) to avoid 2s per-call client init."""
+    target_loop = _loop
+    if target_loop is None:
+        try:
+            target_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            target_loop = None
+
+    key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    cache_key = (key_hash, int(timeout_ms))
+
+    with _GENAI_CLIENT_LOCK:
+        if target_loop is not None:
+            bucket = _GENAI_LOOP_CLIENTS.get(target_loop)
+            if bucket is None:
+                bucket = {}
+                _GENAI_LOOP_CLIENTS[target_loop] = bucket
+        else:
+            bucket = _GENAI_FALLBACK_CLIENTS
+
+        existing = bucket.get(cache_key)
+        if existing is not None:
+            return existing
+
+    client = genai.Client(
         api_key=api_key,
         http_options=genai_types.HttpOptions(
             api_version="v1beta",
@@ -544,6 +583,36 @@ def _default_genai_client_factory(api_key: str, timeout_ms: int) -> genai.Client
             retry_options=genai_types.HttpRetryOptions(attempts=1),
         ),
     )
+
+    with _GENAI_CLIENT_LOCK:
+        if target_loop is not None:
+            bucket = _GENAI_LOOP_CLIENTS.setdefault(target_loop, {})
+        else:
+            bucket = _GENAI_FALLBACK_CLIENTS
+        return bucket.setdefault(cache_key, client)
+
+
+def _build_gemini_thinking_config(model: str, level: str) -> genai_types.ThinkingConfig | None:
+    """Select the fastest safe ThinkingConfig supported by each Gemini model generation."""
+    model_lower = (model or "").strip().lower()
+    level_norm = (level or "").strip().lower()
+
+    if level_norm in {"off", "none", "disabled"}:
+        if "gemini-2.5" in model_lower and "pro" not in model_lower:
+            return genai_types.ThinkingConfig(thinking_budget=0)
+        return None
+
+    chosen = level_norm if level_norm in {"minimal", "low", "medium", "high"} else "minimal"
+    if "gemini-3" in model_lower:
+        if "pro" in model_lower and chosen == "minimal":
+            chosen = "low"
+        return genai_types.ThinkingConfig(thinking_level=chosen)
+    if "gemini-2.5" in model_lower and "pro" not in model_lower:
+        if chosen == "minimal":
+            return genai_types.ThinkingConfig(thinking_budget=0)
+        if chosen == "low":
+            return genai_types.ThinkingConfig(thinking_budget=512)
+    return None
 
 
 async def _wait_with_stop(delay: float, stop_event: asyncio.Event | None) -> bool:
@@ -686,6 +755,11 @@ class LLMService:
         search_failure_status: str | None = None
         search_failure_reason: str | None = None
         fallback_attempted = False
+        thinking_config = _build_gemini_thinking_config(
+            model,
+            getattr(self.settings, "llm_gemini_thinking_level", "minimal"),
+        )
+        thinking_fallback_attempted = False
 
         if query_needs_search and not model_supports_search:
             search_failure_status = "unavailable"
@@ -719,12 +793,15 @@ class LLMService:
                 system_text = f"{system_text}{fallback_note}".strip()
 
             tools = [genai_types.Tool(google_search=genai_types.GoogleSearch())] if use_search_tool else None
-            config = genai_types.GenerateContentConfig(
-                system_instruction=system_text or None,
-                temperature=temperature,
-                max_output_tokens=max_tokens,
-                tools=tools,
-            )
+            config_kwargs: dict[str, Any] = {
+                "system_instruction": system_text or None,
+                "temperature": temperature,
+                "max_output_tokens": max_tokens,
+                "tools": tools,
+            }
+            if thinking_config is not None:
+                config_kwargs["thinking_config"] = thinking_config
+            config = genai_types.GenerateContentConfig(**config_kwargs)
 
             emitted_any_delta = False
             seen_uris: set[str] = set()
@@ -812,6 +889,16 @@ class LLMService:
                         code="llm_auth_error",
                         message=info.user_message,
                     ) from exc
+
+                if (
+                    info.http_code == 400
+                    and thinking_config is not None
+                    and not thinking_fallback_attempted
+                    and not emitted_any_delta
+                ):
+                    thinking_fallback_attempted = True
+                    thinking_config = None
+                    continue
 
                 # Retry ONLY temporary rate limits or transient 5xx overload, never quota exhaustion / permission / unsupported model
                 if info.should_retry and attempt < max_retries and not emitted_any_delta:

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -501,6 +501,196 @@ function AssistantActions({
   );
 }
 
+interface MessageRowProps {
+  msg: ChatMessage;
+  isStreaming: boolean;
+  retryNotice: string | null;
+  onRegenerate: (assistantMessageId: string) => void;
+  onEditImage?: (image: ImageRecord) => void;
+  onDownloadImage?: (image: ImageRecord) => void;
+  voiceEnabled?: boolean;
+  voicePlayback?: VoicePlaybackState;
+  onPlayVoice?: (message: ChatMessage) => void;
+  onPauseVoice?: () => void;
+  onResumeVoice?: () => void;
+  onStopVoice?: () => void;
+}
+
+const MessageRow = memo(
+  function MessageRow({
+    msg,
+    isStreaming,
+    retryNotice,
+    onRegenerate,
+    onEditImage,
+    onDownloadImage,
+    voiceEnabled,
+    voicePlayback,
+    onPlayVoice,
+    onPauseVoice,
+    onResumeVoice,
+    onStopVoice,
+  }: MessageRowProps) {
+    const isUser = msg.role === 'user';
+    const webSearch = msg.metadata?.web_search;
+    const generatedImage = msg.metadata?.generated_image;
+    const imageGenStatus = msg.metadata?.image_generation;
+    const userTime = formatMessageTime(msg.created_at);
+
+    if (isUser) {
+      return (
+        <div className="flex flex-col items-end gap-1.5 z-fade-up">
+          <div className="max-w-[82%] sm:max-w-[70%] rounded-2xl rounded-br-sm px-4 sm:px-5 py-3 bg-[var(--z-user-bg)] text-[var(--z-user-text)] border border-[var(--z-border)] text-[15px] leading-relaxed whitespace-pre-wrap shadow-[var(--z-shadow-card)]">
+            {msg.content}
+          </div>
+          {userTime && (
+            <time
+              dateTime={msg.created_at}
+              className="px-1 text-[10px] tabular-nums text-[var(--z-text-muted)]"
+            >
+              {userTime}
+            </time>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex items-start gap-3.5 z-fade-up">
+        <BrandMark size="sm" className="mt-1" />
+
+        <div className="z-glass-panel flex-1 min-w-0 rounded-2xl px-5 sm:px-6 py-4">
+          {msg.status === 'streaming' && webSearch?.status === 'searching' && (
+            <div
+              role="status"
+              className="mb-3.5 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--z-highlight-soft)] border border-[var(--z-border)] text-xs font-medium text-[var(--z-text-primary)]"
+            >
+              <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] animate-pulse" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--z-accent)]" />
+              <span>Searching the web...</span>
+            </div>
+          )}
+
+          {msg.status === 'streaming' && imageGenStatus?.status === 'generating' && (
+            <div
+              role="status"
+              className="mb-3.5 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--z-surface-elevated)] px-4 py-3.5 flex items-center gap-3 text-xs font-medium text-[var(--z-text-primary)]"
+            >
+              <Loader2 className="w-4 h-4 animate-spin text-[var(--z-accent)] shrink-0" />
+              <div className="min-w-0 space-y-0.5">
+                <p className="font-semibold flex items-center gap-1.5">
+                  <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] animate-pulse" />
+                  <span>Generating image with Gemini...</span>
+                </p>
+                <p className="text-[11px] text-[var(--z-text-muted)] truncate">
+                  {imageGenStatus.prompt}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {msg.status === 'streaming' && !msg.content && !imageGenStatus && (
+            <div className="py-2 flex items-center gap-3 text-sm text-[var(--z-text-muted)]">
+              <span className="inline-flex gap-1.5 items-center">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] animate-bounce" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] opacity-80 animate-bounce [animation-delay:0.15s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] opacity-55 animate-bounce [animation-delay:0.3s]" />
+              </span>
+              <span className="text-xs text-[var(--z-text-secondary)]">
+                {retryNotice || 'Generating response...'}
+              </span>
+            </div>
+          )}
+
+          {generatedImage && (
+            <GeneratedImageCard
+              image={generatedImage}
+              isStreaming={isStreaming}
+              onEditImage={onEditImage}
+              onDownloadImage={onDownloadImage}
+            />
+          )}
+
+          {msg.content && (
+            <div className="text-[var(--z-text-primary)]">
+              <MarkdownRenderer content={msg.content} isStreaming={msg.status === 'streaming'} />
+            </div>
+          )}
+
+          <SearchGroundingFooter webSearch={webSearch} />
+
+          {msg.status === 'stopped' && (
+            <span className="inline-flex items-center gap-1.5 mt-3 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-[var(--z-surface-elevated)] border border-[var(--z-border)] text-[var(--z-text-muted)]">
+              <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)]" />
+              <span>Generation stopped</span>
+            </span>
+          )}
+
+          {msg.status === 'error' && (
+            <div className="mt-3 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] px-4 py-3 text-xs text-[var(--z-text-primary)] flex items-center justify-between gap-2.5">
+              <span className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[var(--z-highlight)]" />
+                <span>
+                  {(typeof msg.metadata?.error_message === 'string' && msg.metadata.error_message) ||
+                    'Failed to generate response.'}
+                </span>
+              </span>
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => onRegenerate(msg.id)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--z-surface-elevated)] border border-[var(--z-border)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-[var(--z-text-primary)] font-medium shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-40"
+              >
+                <RotateCcw className="w-3 h-3 text-[var(--z-accent)]" />
+                <span>Retry</span>
+              </button>
+            </div>
+          )}
+
+          <AssistantActions
+            message={msg}
+            isStreaming={isStreaming}
+            onRegenerate={onRegenerate}
+            voiceEnabled={voiceEnabled}
+            voicePlayback={voicePlayback}
+            onPlayVoice={onPlayVoice}
+            onPauseVoice={onPauseVoice}
+            onResumeVoice={onResumeVoice}
+            onStopVoice={onStopVoice}
+          />
+        </div>
+      </div>
+    );
+  },
+  (prev, next) => {
+    if (prev.msg !== next.msg) return false;
+    if (prev.isStreaming !== next.isStreaming) return false;
+    if (prev.msg.status === 'streaming' && prev.retryNotice !== next.retryNotice) return false;
+    if (prev.voiceEnabled !== next.voiceEnabled) return false;
+    if (
+      prev.onRegenerate !== next.onRegenerate ||
+      prev.onEditImage !== next.onEditImage ||
+      prev.onDownloadImage !== next.onDownloadImage ||
+      prev.onPlayVoice !== next.onPlayVoice ||
+      prev.onPauseVoice !== next.onPauseVoice ||
+      prev.onResumeVoice !== next.onResumeVoice ||
+      prev.onStopVoice !== next.onStopVoice
+    ) {
+      return false;
+    }
+    const prevVoiceActive = prev.voicePlayback?.messageId === prev.msg.id;
+    const nextVoiceActive = next.voicePlayback?.messageId === next.msg.id;
+    if (prevVoiceActive || nextVoiceActive) {
+      return (
+        prevVoiceActive === nextVoiceActive &&
+        prev.voicePlayback?.status === next.voicePlayback?.status &&
+        prev.voicePlayback?.error === next.voicePlayback?.error
+      );
+    }
+    return true;
+  }
+);
+
 export function MessageList({
   messages,
   loading,
@@ -522,8 +712,11 @@ export function MessageList({
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, messages[messages.length - 1]?.content]);
+    bottomRef.current?.scrollIntoView?.({
+      behavior: isStreaming ? 'auto' : 'smooth',
+      block: 'end',
+    });
+  }, [messages.length, messages[messages.length - 1]?.content, isStreaming]);
 
   if (loading) {
     return (
@@ -617,138 +810,23 @@ export function MessageList({
   return (
     <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-8">
       <div className="max-w-3xl mx-auto space-y-7" aria-live="polite">
-        {messages.map((msg) => {
-          const isUser = msg.role === 'user';
-          const webSearch = msg.metadata?.web_search;
-          const generatedImage = msg.metadata?.generated_image;
-          const imageGenStatus = msg.metadata?.image_generation;
-          const userTime = formatMessageTime(msg.created_at);
-
-          if (isUser) {
-            return (
-              <div key={msg.id} className="flex flex-col items-end gap-1.5 z-fade-up">
-                <div className="max-w-[82%] sm:max-w-[70%] rounded-2xl rounded-br-sm px-4 sm:px-5 py-3 bg-[var(--z-user-bg)] text-[var(--z-user-text)] border border-[var(--z-border)] text-[15px] leading-relaxed whitespace-pre-wrap shadow-[var(--z-shadow-card)]">
-                  {msg.content}
-                </div>
-                {userTime && (
-                  <time
-                    dateTime={msg.created_at}
-                    className="px-1 text-[10px] tabular-nums text-[var(--z-text-muted)]"
-                  >
-                    {userTime}
-                  </time>
-                )}
-              </div>
-            );
-          }
-
-          return (
-            <div key={msg.id} className="flex items-start gap-3.5 z-fade-up">
-              <BrandMark size="sm" className="mt-1" />
-
-              <div className="z-glass-panel flex-1 min-w-0 rounded-2xl px-5 sm:px-6 py-4">
-                {msg.status === 'streaming' && webSearch?.status === 'searching' && (
-                  <div
-                    role="status"
-                    className="mb-3.5 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--z-highlight-soft)] border border-[var(--z-border)] text-xs font-medium text-[var(--z-text-primary)]"
-                  >
-                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] animate-pulse" />
-                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--z-accent)]" />
-                    <span>Searching the web...</span>
-                  </div>
-                )}
-
-                {msg.status === 'streaming' && imageGenStatus?.status === 'generating' && (
-                  <div
-                    role="status"
-                    className="mb-3.5 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--z-surface-elevated)] px-4 py-3.5 flex items-center gap-3 text-xs font-medium text-[var(--z-text-primary)]"
-                  >
-                    <Loader2 className="w-4 h-4 animate-spin text-[var(--z-accent)] shrink-0" />
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="font-semibold flex items-center gap-1.5">
-                        <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] animate-pulse" />
-                        <span>Generating image with Gemini...</span>
-                      </p>
-                      <p className="text-[11px] text-[var(--z-text-muted)] truncate">
-                        {imageGenStatus.prompt}
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {msg.status === 'streaming' && !msg.content && !imageGenStatus && (
-                  <div className="py-2 flex items-center gap-3 text-sm text-[var(--z-text-muted)]">
-                    <span className="inline-flex gap-1.5 items-center">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] animate-bounce" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] opacity-80 animate-bounce [animation-delay:0.15s]" />
-                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] opacity-55 animate-bounce [animation-delay:0.3s]" />
-                    </span>
-                    <span className="text-xs text-[var(--z-text-secondary)]">
-                      {retryNotice || 'Generating response...'}
-                    </span>
-                  </div>
-                )}
-
-                {generatedImage && (
-                  <GeneratedImageCard
-                    image={generatedImage}
-                    isStreaming={isStreaming}
-                    onEditImage={onEditImage}
-                    onDownloadImage={onDownloadImage}
-                  />
-                )}
-
-                {msg.content && (
-                  <div className="text-[var(--z-text-primary)]">
-                    <MarkdownRenderer content={msg.content} />
-                  </div>
-                )}
-
-                <SearchGroundingFooter webSearch={webSearch} />
-
-                {msg.status === 'stopped' && (
-                  <span className="inline-flex items-center gap-1.5 mt-3 px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-[var(--z-surface-elevated)] border border-[var(--z-border)] text-[var(--z-text-muted)]">
-                    <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)]" />
-                    <span>Generation stopped</span>
-                  </span>
-                )}
-
-                {msg.status === 'error' && (
-                  <div className="mt-3 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] px-4 py-3 text-xs text-[var(--z-text-primary)] flex items-center justify-between gap-2.5">
-                    <span className="flex items-center gap-2 min-w-0">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[var(--z-highlight)]" />
-                      <span>
-                        {(typeof msg.metadata?.error_message === 'string' && msg.metadata.error_message) ||
-                          'Failed to generate response.'}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      disabled={isStreaming}
-                      onClick={() => onRegenerate(msg.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--z-surface-elevated)] border border-[var(--z-border)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-[var(--z-text-primary)] font-medium shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-40"
-                    >
-                      <RotateCcw className="w-3 h-3 text-[var(--z-accent)]" />
-                      <span>Retry</span>
-                    </button>
-                  </div>
-                )}
-
-                <AssistantActions
-                  message={msg}
-                  isStreaming={isStreaming}
-                  onRegenerate={onRegenerate}
-                  voiceEnabled={voiceEnabled}
-                  voicePlayback={voicePlayback}
-                  onPlayVoice={onPlayVoice}
-                  onPauseVoice={onPauseVoice}
-                  onResumeVoice={onResumeVoice}
-                  onStopVoice={onStopVoice}
-                />
-              </div>
-            </div>
-          );
-        })}
+        {messages.map((msg) => (
+          <MessageRow
+            key={msg.id}
+            msg={msg}
+            isStreaming={isStreaming}
+            retryNotice={retryNotice}
+            onRegenerate={onRegenerate}
+            onEditImage={onEditImage}
+            onDownloadImage={onDownloadImage}
+            voiceEnabled={voiceEnabled}
+            voicePlayback={voicePlayback}
+            onPlayVoice={onPlayVoice}
+            onPauseVoice={onPauseVoice}
+            onResumeVoice={onResumeVoice}
+            onStopVoice={onStopVoice}
+          />
+        ))}
         <div ref={bottomRef} />
       </div>
     </div>

@@ -9,7 +9,10 @@ from app.config import Settings, get_settings
 from app.db.supabase_client import SupabaseUserDB
 from app.middleware.errors import AppError
 from app.schemas.models import FeatureFlags, SettingsResponse, UpdateSettingsRequest
-from app.services.chat_service import resolve_effective_model_config
+from app.services.chat_service import (
+    resolve_effective_model_config,
+    resolve_effective_voice_config,
+)
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -25,6 +28,7 @@ def _format_settings_response(
         settings=settings,
         profile=profile,
     )
+    voice_cfg = resolve_effective_voice_config(settings=settings, profile=profile)
     profile_settings = profile.get("settings") if isinstance(profile.get("settings"), dict) else {}
     web_search_pref = profile_settings.get("web_search_enabled")
     web_search_enabled = True if web_search_pref is None else bool(web_search_pref)
@@ -43,6 +47,11 @@ def _format_settings_response(
         max_tokens=max_tokens,
         system_prompt=system_prompt,
         web_search_enabled=web_search_enabled,
+        voice_enabled=voice_cfg.voice_enabled,
+        voice_id=voice_cfg.voice_id,
+        voice_language=voice_cfg.voice_language,
+        voice_speed=voice_cfg.voice_speed,
+        voice_auto_detect=voice_cfg.voice_auto_detect,
         features=FeatureFlags(**settings.features_dict),
     )
 
@@ -106,6 +115,16 @@ async def update_settings(
         existing_model_settings["system_prompt"] = body.system_prompt.strip()
     if body.web_search_enabled is not None:
         existing_model_settings["web_search_enabled"] = body.web_search_enabled
+    if body.voice_enabled is not None:
+        existing_model_settings["voice_enabled"] = body.voice_enabled
+    if body.voice_id is not None:
+        existing_model_settings["voice_id"] = body.voice_id
+    if body.voice_language is not None:
+        existing_model_settings["voice_language"] = body.voice_language
+    if body.voice_speed is not None:
+        existing_model_settings["voice_speed"] = round(float(body.voice_speed), 2)
+    if body.voice_auto_detect is not None:
+        existing_model_settings["voice_auto_detect"] = body.voice_auto_detect
 
     profile_updates: dict[str, Any] = {"settings": existing_model_settings}
     if body.theme is not None:

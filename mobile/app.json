@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "Z Chatbot",
+    "slug": "z-chatbot",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "zchatbot",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#090909",
+    "ios": {
+      "supportsTablet": true,
+      "backgroundColor": "#090909"
+    },
+    "android": {
+      "package": "io.zbot.chat",
+      "backgroundColor": "#090909",
+      "adaptiveIcon": {
+        "backgroundColor": "#090909",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#090909",
+          "image": "./assets/splash-icon.png",
+          "resizeMode": "contain"
+        }
+      ],
+      "expo-web-browser"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

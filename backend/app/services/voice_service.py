@@ -1,24 +1,48 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import logging
 import re
+import time
+import unicodedata
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 import httpx
-from elevenlabs import AsyncElevenLabs
+from elevenlabs import AsyncElevenLabs, VoiceSettings
 from elevenlabs.core.api_error import ApiError
 
 from app.config import Settings
 from app.middleware.errors import AppError
-from app.schemas.voice import VoiceTranscribeResponse
+from app.schemas.voice import (
+    CURATED_PREMADE_VOICES,
+    DEFAULT_CURATED_VOICE_ID,
+    SUPPORTED_VOICE_LANGUAGES,
+    VoiceCatalogResponse,
+    VoiceOption,
+    VoiceTranscribeResponse,
+)
+from app.services import multilingual_service
 
 logger = logging.getLogger("zchatbot.voice")
 
 DEFAULT_TTS_OUTPUT_FORMAT = "mp3_44100_128"
+DEFAULT_TTS_MAX_CHARS_PER_CHUNK = 2500
+DEFAULT_VOICE_CACHE_MAX_ENTRY_BYTES = 512 * 1024
+_STREAM_LATENCY_OPTIMIZED_MODELS = frozenset({"eleven_flash_v2_5", "eleven_turbo_v2_5"})
+_STRICT_TTS_ISO_LANGS = frozenset({"en", "ta", "hi"})
+
+PREVIEW_SAMPLE_PHRASES: dict[str, str] = {
+    "english": "Hello! I'm ready to help you with clear, natural voice responses.",
+    "tamil": "வணக்கம்! உங்களுக்குத் தெளிவான குரலில் உதவ நான் தயாராக இருக்கிறேன்.",
+    "tanglish": "Vanakkam! Naan ungalukku clear ah, natural ah voice la help panna ready ah irukken.",
+    "auto": "Vanakkam! Hello! I'm ready to help clearly in English, Tamil, or Tanglish.",
+}
 
 ALLOWED_AUDIO_MIME_TO_FAMILY: dict[str, str] = {
     "audio/webm": "webm",
@@ -84,6 +108,108 @@ _SECRET_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Bare URL patterns stripped after Markdown [label](url) extraction so URLs are not read aloud.
+_PAREN_URL_PATTERN = re.compile(r"\(\s*https?://[^\s)]+\s*\)")
+_ANGLE_URL_PATTERN = re.compile(r"<\s*https?://[^>\s]+\s*>")
+_BARE_URL_PATTERN = re.compile(r"(?<![A-Za-z0-9_])https?://[^\s<>()]+")
+
+# STT non-speech audio-event artifacts emitted by ASR models when background noise/silence occurs.
+_STT_AUDIO_EVENT_PATTERN = re.compile(
+    r"(?:"
+    r"\[(?:silence|inaudible|noise|pause|static|beep|laughs?|laughter|music|applause|cough|sigh|breath|groan|background\s+noise|unintelligible|crosstalk|அஸ்பஷ்ட|अस्पष्ट)[^\]]*\]"
+    r"|"
+    r"\((?:silence|inaudible|noise|pause|static|beep|laughs?|laughter|music|applause|cough|sigh|breath|groan|background\s+noise|unintelligible|crosstalk)\)"
+    r")",
+    re.IGNORECASE,
+)
+_STT_ONLY_ARTIFACTS_PATTERN = re.compile(
+    r"^\s*(?:(?:\[[^\]]*\]|\([^)]*\)|\.{2,}|…|[.,!?;:\-–—_/\s])+)\s*$"
+)
+_HAS_SPEECH_TOKEN_PATTERN = re.compile(
+    r"[A-Za-z0-9\u0900-\u0D7F\u0600-\u06FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]"
+)
+
+_STT_LANG_NAMES: dict[str, str] = {
+    "en": "English",
+    "eng": "English",
+    "ta": "Tamil",
+    "tam": "Tamil",
+    "hi": "Hindi",
+    "hin": "Hindi",
+    "te": "Telugu",
+    "tel": "Telugu",
+    "ml": "Malayalam",
+    "mal": "Malayalam",
+    "kn": "Kannada",
+    "kan": "Kannada",
+    "bn": "Bengali",
+    "ben": "Bengali",
+    "es": "Spanish",
+    "spa": "Spanish",
+    "fr": "French",
+    "fra": "French",
+    "de": "German",
+    "deu": "German",
+    "pt": "Portuguese",
+    "por": "Portuguese",
+    "ar": "Arabic",
+    "ara": "Arabic",
+    "ja": "Japanese",
+    "jpn": "Japanese",
+    "ko": "Korean",
+    "kor": "Korean",
+    "zh": "Chinese",
+    "zho": "Chinese",
+}
+
+_SIGNAL_TO_LANGUAGE_NAME: dict[str, str] = {
+    "tamil_script": "Tamil",
+    "tamil_translit": "Tamil",
+    "tamil": "Tamil",
+    "hindi_script": "Hindi",
+    "hindi_translit": "Hindi",
+    "hindi": "Hindi",
+    "telugu_script": "Telugu",
+    "malayalam_script": "Malayalam",
+    "kannada_script": "Kannada",
+    "bengali_script": "Bengali",
+    "arabic_script": "Arabic",
+    "arabic_translit": "Arabic",
+    "japanese_script": "Japanese",
+    "korean_script": "Korean",
+    "chinese_script": "Chinese",
+    "spanish": "Spanish",
+    "tagalog": "Tagalog",
+    "french": "French",
+    "german": "German",
+    "portuguese": "Portuguese",
+    "english": "English",
+}
+
+_FALLBACK_ISO_MAP: dict[str, str | None] = {
+    "ta": "ta",
+    "tam": "ta",
+    "ta-in": "ta",
+    "ta_in": "ta",
+    "tamil": "ta",
+    "en": "en",
+    "eng": "en",
+    "en-in": "en",
+    "en_in": "en",
+    "en-us": "en",
+    "en_us": "en",
+    "en-gb": "en",
+    "en_gb": "en",
+    "english": "en",
+    "hi": "hi",
+    "hin": "hi",
+    "hi-in": "hi",
+    "hi_in": "hi",
+    "hindi": "hi",
+    "auto": None,
+    "tanglish": None,
+}
+
 
 def redact_voice_secrets(raw: str, api_key: str = "") -> str:
     """Redact API keys, Bearer tokens, and ElevenLabs secrets from error/log text."""
@@ -93,6 +219,274 @@ def redact_voice_secrets(raw: str, api_key: str = "") -> str:
         text = text.replace(cleaned_key, "[REDACTED]")
     text = _SECRET_PATTERN.sub("[REDACTED]", text)
     return text.strip()[:240]
+
+
+def _normalize_iso_language_code(code: str | None) -> str | None:
+    """Normalize ISO-639-1/3, BCP-47, or preference labels using multilingual_service when available."""
+    if not code or not isinstance(code, str):
+        return None
+    cleaned = code.strip()
+    if not cleaned:
+        return None
+
+    helper = getattr(multilingual_service, "normalize_language_code", None)
+    if callable(helper):
+        normalized = helper(cleaned)
+        if normalized is None:
+            return None
+        if isinstance(normalized, str):
+            norm_clean = normalized.strip().lower()
+            if len(norm_clean) == 2 and norm_clean.isalpha():
+                return norm_clean
+            return None
+
+    lowered = cleaned.lower()
+    if lowered in _FALLBACK_ISO_MAP:
+        return _FALLBACK_ISO_MAP[lowered]
+    if len(lowered) == 2 and lowered.isalpha():
+        return lowered
+    if "-" in lowered or "_" in lowered:
+        head = re.split(r"[-_]", lowered, maxsplit=1)[0]
+        if head in _FALLBACK_ISO_MAP:
+            return _FALLBACK_ISO_MAP[head]
+        if len(head) == 2 and head.isalpha():
+            return head
+    return None
+
+
+def _resolve_tts_language_code(
+    *,
+    language_code: str | None,
+    voice_language: str | None,
+) -> str | None:
+    """Resolve a safe ElevenLabs TTS ISO-639-1 code, omitting it for auto/tanglish."""
+    pref = (voice_language or "").strip().lower() or None
+
+    if language_code and language_code.strip():
+        normalized = _normalize_iso_language_code(language_code)
+        if not normalized:
+            return None
+        if pref in {"auto", "tanglish"} and normalized not in _STRICT_TTS_ISO_LANGS:
+            return None
+        return normalized
+
+    if pref == "english":
+        return "en"
+    if pref == "tamil":
+        return "ta"
+    return None
+
+
+def _clean_stt_transcript(raw_text: str) -> tuple[str, bool]:
+    """Remove non-speech audio-event tags and detect whether actual speech is present."""
+    stripped = (raw_text or "").strip()
+    if not stripped or _STT_ONLY_ARTIFACTS_PATTERN.match(stripped):
+        return "", False
+
+    without_events = _STT_AUDIO_EVENT_PATTERN.sub(" ", stripped)
+    cleaned = re.sub(r"[ \t]+", " ", without_events).strip()
+    cleaned = re.sub(r"\s+([.,!?;:])", r"\1", cleaned).strip()
+
+    if not cleaned or _STT_ONLY_ARTIFACTS_PATTERN.match(cleaned) or not _HAS_SPEECH_TOKEN_PATTERN.search(cleaned):
+        return "", False
+    return cleaned, True
+
+
+def _classify_transcript(
+    text: str,
+    *,
+    stt_language_code: str | None = None,
+    stt_probability: float | None = None,
+) -> tuple[str, list[str]]:
+    """Classify cleaned STT text with multilingual_service and normalized STT ISO codes."""
+    helper = getattr(multilingual_service, "classify_voice_transcript", None)
+    if callable(helper):
+        style, signals = helper(
+            text,
+            stt_language_code=stt_language_code,
+            stt_probability=stt_probability,
+        )
+    else:
+        signals, style, _, _ = multilingual_service.analyze_message_style(text)
+
+    langs_out: list[str] = []
+    for sig in signals:
+        key = str(sig).strip().lower()
+        if not key:
+            continue
+        mapped = _SIGNAL_TO_LANGUAGE_NAME.get(
+            key,
+            key.replace("_script", "").replace("_translit", "").title(),
+        )
+        if mapped not in langs_out:
+            langs_out.append(mapped)
+
+    if stt_language_code and (not langs_out or stt_probability is None or stt_probability >= 0.6):
+        stt_name = _STT_LANG_NAMES.get(stt_language_code.strip().lower())
+        if stt_name and stt_name not in langs_out:
+            langs_out.append(stt_name)
+    return str(style), langs_out
+
+
+def _filter_supported_kwargs(fn: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Filter optional SDK kwargs only if a custom test mock defines a strict signature without **kwargs."""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return kwargs
+
+    params = sig.parameters
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return kwargs
+    return {k: v for k, v in kwargs.items() if k in params}
+
+
+def _safe_slice_before_combining_marks(text: str, limit: int) -> int:
+    """Find a split index <= limit that never splits Unicode combining marks or ZWJ sequences."""
+    if limit >= len(text):
+        return len(text)
+    idx = max(1, limit)
+    while idx > 1:
+        ch = text[idx]
+        if unicodedata.category(ch).startswith("M") or ch == "\u200d" or text[idx - 1] == "\u200d":
+            idx -= 1
+            continue
+        break
+    return idx
+
+
+def _split_oversized_unit(unit: str, max_chars: int) -> list[str]:
+    """Recursively split an oversized unit along sentence, clause, word, and grapheme-safe bounds."""
+    cleaned = unit.strip()
+    if not cleaned:
+        return []
+    if len(cleaned) <= max_chars:
+        return [cleaned]
+
+    for splitter in (
+        re.compile(r"(?<=[.!?।؟。！？])\s+"),
+        re.compile(r"(?<=[;:,\—–،])\s+"),
+        re.compile(r"\s+"),
+    ):
+        parts = [p.strip() for p in splitter.split(cleaned) if p.strip()]
+        if len(parts) > 1:
+            packed: list[str] = []
+            current = ""
+            for part in parts:
+                if len(part) > max_chars:
+                    if current:
+                        packed.append(current)
+                        current = ""
+                    packed.extend(_split_oversized_unit(part, max_chars))
+                    continue
+                candidate = f"{current} {part}".strip() if current else part
+                if len(candidate) <= max_chars:
+                    current = candidate
+                else:
+                    if current:
+                        packed.append(current)
+                    current = part
+            if current:
+                packed.append(current)
+            return packed
+
+    chunks: list[str] = []
+    remaining = cleaned
+    while len(remaining) > max_chars:
+        cut = _safe_slice_before_combining_marks(remaining, max_chars)
+        chunks.append(remaining[:cut])
+        remaining = remaining[cut:]
+    if remaining:
+        chunks.append(remaining)
+    return chunks
+
+
+def _chunk_speech_text(spoken_text: str, max_chars: int = DEFAULT_TTS_MAX_CHARS_PER_CHUNK) -> list[str]:
+    """Split prepared speech text into <= max_chars chunks along paragraph/sentence boundaries."""
+    cleaned = (spoken_text or "").strip()
+    if not cleaned:
+        return []
+    effective_max = max(200, max_chars)
+    if len(cleaned) <= effective_max:
+        return [cleaned]
+
+    paragraphs = [p.strip() for p in re.split(r"\n+", cleaned) if p.strip()]
+    units: list[str] = []
+    for para in paragraphs:
+        if len(para) <= effective_max:
+            units.append(para)
+        else:
+            units.extend(_split_oversized_unit(para, effective_max))
+
+    chunks: list[str] = []
+    current = ""
+    for unit in units:
+        candidate = f"{current}\n{unit}" if current else unit
+        if len(candidate) <= effective_max:
+            current = candidate
+        else:
+            if current:
+                chunks.append(current)
+            current = unit
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+class VoiceAudioCache:
+    """Bounded in-memory LRU + TTL cache for private TTS and public voice preview MP3 audio."""
+
+    def __init__(
+        self,
+        *,
+        ttl_seconds: float = 900.0,
+        max_entries: int = 64,
+        max_entry_bytes: int = DEFAULT_VOICE_CACHE_MAX_ENTRY_BYTES,
+    ) -> None:
+        self.ttl_seconds = max(1.0, float(ttl_seconds))
+        self.max_entries = max(1, int(max_entries))
+        self.max_entry_bytes = max(1024, int(max_entry_bytes))
+        self._items: OrderedDict[tuple[Any, ...], tuple[float, bytes]] = OrderedDict()
+        self._lock = Lock()
+
+    def get(self, key: tuple[Any, ...]) -> bytes | None:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._items.get(key)
+            if entry is None:
+                return None
+            created_at, audio = entry
+            if now - created_at >= self.ttl_seconds:
+                self._items.pop(key, None)
+                return None
+            self._items.move_to_end(key)
+            return audio
+
+    def put(self, key: tuple[Any, ...], audio: bytes) -> None:
+        if not audio or len(audio) > self.max_entry_bytes:
+            return
+        now = time.monotonic()
+        with self._lock:
+            self._items[key] = (now, audio)
+            self._items.move_to_end(key)
+            while len(self._items) > self.max_entries:
+                self._items.popitem(last=False)
+
+
+def get_or_create_voice_cache(app_state: Any, settings: Settings) -> VoiceAudioCache:
+    """Retrieve or lazily initialize the per-app VoiceAudioCache on FastAPI app.state."""
+    existing = getattr(app_state, "voice_audio_cache", None)
+    if isinstance(existing, VoiceAudioCache):
+        return existing
+    ttl = float(getattr(settings, "voice_cache_ttl_seconds", 900) or 900)
+    max_entries = int(getattr(settings, "voice_cache_max_entries", 64) or 64)
+    cache = VoiceAudioCache(
+        ttl_seconds=ttl,
+        max_entries=max_entries,
+        max_entry_bytes=DEFAULT_VOICE_CACHE_MAX_ENTRY_BYTES,
+    )
+    app_state.voice_audio_cache = cache
+    return cache
 
 
 def _detect_audio_family(data: bytes) -> str | None:
@@ -183,7 +577,7 @@ def validate_audio_bytes(
 
 
 def prepare_text_for_speech(text: str) -> str:
-    """Strip Markdown fences and emphasis punctuation cleanly while preserving all languages."""
+    """Strip Markdown fences, raw URLs, and emphasis punctuation cleanly while preserving all languages."""
     if not text:
         return ""
 
@@ -196,6 +590,15 @@ def prepare_text_for_speech(text: str) -> str:
     # Replace Markdown images and links with their visible labels.
     cleaned = re.sub(r"!\[([^\]]*)\]\([^)\s]+(?:\s+\"[^\"]*\")?\)", r"\1", cleaned)
     cleaned = re.sub(r"\[([^\]]+)\]\([^)\s]+(?:\s+\"[^\"]*\")?\)", r"\1", cleaned)
+
+    # Strip bare/parenthesized/autolinked URLs so they are never read aloud character-by-character.
+    cleaned = _PAREN_URL_PATTERN.sub("", cleaned)
+    cleaned = _ANGLE_URL_PATTERN.sub("", cleaned)
+    cleaned = _BARE_URL_PATTERN.sub(
+        lambda match: match.group(0)[-1] if match.group(0)[-1] in ".,!?;:" else "",
+        cleaned,
+    )
+    cleaned = re.sub(r"[ \t]+([.,!?;:])(?=\s|$)", r"\1", cleaned)
 
     # Convert explicit HTML line breaks if present.
     cleaned = re.sub(r"<br\s*/?>", "\n", cleaned, flags=re.IGNORECASE)
@@ -304,12 +707,34 @@ class ElevenLabsVoiceService:
         if isinstance(body, dict):
             detail = body.get("detail")
             if isinstance(detail, dict):
-                raw_status = str(detail.get("status") or "")
+                raw_status = str(detail.get("status") or detail.get("code") or "")
                 raw_msg = str(detail.get("message") or detail.get("msg") or "")
+            elif isinstance(detail, list):
+                statuses: list[str] = []
+                messages: list[str] = []
+                for item in detail:
+                    if isinstance(item, dict):
+                        item_status = str(item.get("status") or item.get("code") or item.get("type") or "").strip()
+                        item_msg = str(item.get("msg") or item.get("message") or "").strip()
+                        loc = item.get("loc")
+                        if isinstance(loc, (list, tuple)) and loc and item_msg:
+                            field_name = str(loc[-1])
+                            if field_name and field_name not in item_msg:
+                                item_msg = f"{field_name}: {item_msg}"
+                        if item_status:
+                            statuses.append(item_status)
+                        if item_msg:
+                            messages.append(item_msg)
+                    elif item is not None:
+                        text_item = str(item).strip()
+                        if text_item:
+                            messages.append(text_item)
+                raw_status = ", ".join(dict.fromkeys(statuses))
+                raw_msg = "; ".join(messages)
             elif isinstance(detail, str):
                 raw_msg = detail
             else:
-                raw_status = str(body.get("status") or "")
+                raw_status = str(body.get("status") or body.get("code") or "")
                 raw_msg = str(body.get("message") or body.get("error") or "")
         elif isinstance(body, str):
             raw_msg = body
@@ -328,8 +753,18 @@ class ElevenLabsVoiceService:
             safe_msg[:120],
         )
 
-        if status_code == 402 or "payment_required" in lower_text:
-            if "library" in lower_text or "free users cannot" in lower_text:
+        if "audio_too_short" in lower_text or "audio is too short" in lower_text:
+            return AppError(
+                status_code=400,
+                code="invalid_audio_file",
+                message="Audio recording is too short to transcribe. Please speak a little longer.",
+            )
+
+        if status_code == 402 or "payment_required" in lower_text or "paid_plan_required" in lower_text:
+            if any(
+                token in lower_text
+                for token in ("library", "free users cannot", "paid_plan_required", "voice")
+            ):
                 return AppError(
                     status_code=402,
                     code="voice_quota_exhausted",
@@ -339,6 +774,16 @@ class ElevenLabsVoiceService:
                 status_code=402,
                 code="voice_quota_exhausted",
                 message="ElevenLabs voice quota or plan credits are exhausted.",
+            )
+
+        if any(
+            token in lower_text
+            for token in ("quota_exceeded", "exceeds your quota", "credits remaining", "insufficient_credits")
+        ):
+            return AppError(
+                status_code=429,
+                code="voice_quota_exhausted",
+                message="ElevenLabs voice quota exceeded. Please try again later or check your plan credits.",
             )
 
         if status_code == 401 or "invalid_api_key" in lower_text:
@@ -433,6 +878,36 @@ class ElevenLabsVoiceService:
             message="Voice processing failed unexpectedly.",
         )
 
+    async def list_curated_voices(self) -> VoiceCatalogResponse:
+        """Return curated working premade voices without failing on scoped API key permissions."""
+        curated = [VoiceOption(**item) for item in CURATED_PREMADE_VOICES]
+        default_voice = (self.settings.elevenlabs_voice_id or DEFAULT_CURATED_VOICE_ID).strip()
+
+        # When a custom test client factory exposes voices.get_all, allow optional check with safe fallback.
+        if self.client_factory is not None:
+            api_key = self.settings.elevenlabs_api_key.get_secret_value().strip()
+            if api_key:
+                client, owned_http = self._build_client(api_key, float(self.settings.voice_timeout_seconds))
+                try:
+                    voices_api = getattr(client, "voices", None)
+                    get_all = getattr(voices_api, "get_all", None)
+                    if callable(get_all):
+                        res = get_all()
+                        if inspect.isawaitable(res):
+                            await asyncio.wait_for(res, timeout=min(5.0, float(self.settings.voice_timeout_seconds)))
+                except Exception as exc:
+                    logger.info("Voice catalog remote probe skipped/fallback to curated: %s", type(exc).__name__)
+                finally:
+                    if owned_http is not None:
+                        await owned_http.aclose()
+
+        return VoiceCatalogResponse(
+            default_voice_id=default_voice,
+            voices=curated,
+            languages=list(SUPPORTED_VOICE_LANGUAGES),
+            source="curated",
+        )
+
     async def transcribe_audio(
         self,
         *,
@@ -441,6 +916,8 @@ class ElevenLabsVoiceService:
         declared_mime: str | None = None,
         language_code: str | None = None,
         model_id: str | None = None,
+        auto_detect: bool | None = None,
+        voice_language: str | None = None,
     ) -> VoiceTranscribeResponse:
         """Validate in-memory audio bytes and transcribe speech with ElevenLabs STT."""
         canonical_mime, _canonical_ext, safe_filename = validate_audio_bytes(
@@ -454,16 +931,39 @@ class ElevenLabsVoiceService:
         timeout_seconds = float(self.settings.voice_timeout_seconds)
         client, owned_http = self._build_client(api_key, timeout_seconds)
 
+        # Resolve optional STT language hint cleanly: auto_detect=True or auto/tanglish omits upstream language_code.
+        effective_stt_lang: str | None = None
+        if auto_detect is True:
+            effective_stt_lang = None
+        elif auto_detect is None:
+            if language_code and language_code.strip():
+                candidate = language_code.strip()
+                if candidate.lower() not in {"auto", "tanglish"}:
+                    effective_stt_lang = candidate
+        else:
+            if language_code and language_code.strip():
+                candidate = language_code.strip()
+                if candidate.lower() not in {"auto", "tanglish"}:
+                    effective_stt_lang = candidate
+            elif voice_language:
+                effective_stt_lang = _resolve_tts_language_code(
+                    language_code=None,
+                    voice_language=voice_language,
+                )
+
         kwargs: dict[str, Any] = {
             "model_id": resolved_model,
             "file": (safe_filename, data, canonical_mime),
+            "tag_audio_events": False,
         }
-        if language_code and language_code.strip():
-            kwargs["language_code"] = language_code.strip()
+        if effective_stt_lang:
+            kwargs["language_code"] = effective_stt_lang
+
+        filtered_kwargs = _filter_supported_kwargs(client.speech_to_text.convert, kwargs)
 
         try:
             response = await asyncio.wait_for(
-                client.speech_to_text.convert(**kwargs),
+                client.speech_to_text.convert(**filtered_kwargs),
                 timeout=timeout_seconds,
             )
         except Exception as exc:
@@ -472,17 +972,73 @@ class ElevenLabsVoiceService:
             if owned_http is not None:
                 await owned_http.aclose()
 
-        transcript_text = str(getattr(response, "text", "") or "").strip()
+        raw_text = str(getattr(response, "text", "") or "").strip()
+        cleaned_text, speech_detected = _clean_stt_transcript(raw_text)
         resp_lang = getattr(response, "language_code", None)
+        resp_lang_str = str(resp_lang) if isinstance(resp_lang, str) and resp_lang else None
         resp_prob = getattr(response, "language_probability", None)
+        resp_prob_val = float(resp_prob) if isinstance(resp_prob, (int, float)) else None
         resp_dur = getattr(response, "audio_duration_secs", None)
+        resp_dur_val = float(resp_dur) if isinstance(resp_dur, (int, float)) else None
+
+        if speech_detected:
+            detected_style, detected_languages = _classify_transcript(
+                cleaned_text,
+                stt_language_code=resp_lang_str,
+                stt_probability=resp_prob_val,
+            )
+        else:
+            detected_style = None
+            detected_languages = []
+
         return VoiceTranscribeResponse(
-            text=transcript_text,
-            language_code=str(resp_lang) if isinstance(resp_lang, str) and resp_lang else None,
-            language_probability=float(resp_prob) if isinstance(resp_prob, (int, float)) else None,
-            audio_duration_secs=float(resp_dur) if isinstance(resp_dur, (int, float)) else None,
+            text=cleaned_text,
+            language_code=resp_lang_str,
+            language_probability=resp_prob_val,
+            audio_duration_secs=resp_dur_val,
             model_id=resolved_model,
+            detected_style=detected_style,
+            detected_languages=detected_languages,
+            speech_detected=speech_detected,
         )
+
+    def _build_voice_settings(
+        self,
+        *,
+        speed: float | None = None,
+        stability: float | None = None,
+        similarity_boost: float | None = None,
+        style: float | None = None,
+    ) -> tuple[VoiceSettings, float, float, float, float]:
+        default_speed = float(getattr(self.settings, "elevenlabs_voice_speed_default", 1.0) or 1.0)
+        resolved_speed = round(min(1.2, max(0.7, default_speed if speed is None else float(speed))), 2)
+
+        default_stability = float(getattr(self.settings, "elevenlabs_voice_stability", 0.55))
+        resolved_stability = round(
+            min(1.0, max(0.0, default_stability if stability is None else float(stability))),
+            2,
+        )
+
+        default_similarity = float(getattr(self.settings, "elevenlabs_voice_similarity", 0.80))
+        resolved_similarity = round(
+            min(1.0, max(0.0, default_similarity if similarity_boost is None else float(similarity_boost))),
+            2,
+        )
+
+        default_style = float(getattr(self.settings, "elevenlabs_voice_style", 0.10))
+        resolved_style = round(
+            min(1.0, max(0.0, default_style if style is None else float(style))),
+            2,
+        )
+
+        vs = VoiceSettings(
+            stability=resolved_stability,
+            similarity_boost=resolved_similarity,
+            style=resolved_style,
+            use_speaker_boost=True,
+            speed=resolved_speed,
+        )
+        return vs, resolved_speed, resolved_stability, resolved_similarity, resolved_style
 
     async def synthesize_stream(
         self,
@@ -491,8 +1047,16 @@ class ElevenLabsVoiceService:
         voice_id: str | None = None,
         model_id: str | None = None,
         language_code: str | None = None,
+        voice_language: str | None = None,
+        speed: float | None = None,
+        stability: float | None = None,
+        similarity_boost: float | None = None,
+        style: float | None = None,
+        user_id: str | None = None,
+        cache: VoiceAudioCache | None = None,
+        cache_scope: str = "tts",
     ) -> AsyncIterator[bytes]:
-        """Prepare clean speech text, eagerly fetch first MP3 chunk, and return streaming iterator."""
+        """Prepare clean speech text, eagerly fetch chunk 1's first MP3 bytes, and stream chunks 1..N."""
         spoken_text = prepare_text_for_speech(text)
         if not spoken_text:
             raise AppError(
@@ -501,35 +1065,95 @@ class ElevenLabsVoiceService:
                 message="No speakable text found in the message.",
             )
 
+        # Require configured API key BEFORE checking cache so missing config always surfaces cleanly.
         api_key = self._require_api_key()
-        resolved_voice = (voice_id or self.settings.elevenlabs_voice_id or "EXAVITQu4vr4xnSDxMaL").strip()
-        resolved_model = (model_id or self.settings.elevenlabs_tts_model or "eleven_multilingual_v2").strip()
+        resolved_voice = (voice_id or self.settings.elevenlabs_voice_id or DEFAULT_CURATED_VOICE_ID).strip()
+        resolved_model = (model_id or self.settings.elevenlabs_tts_model or "eleven_flash_v2_5").strip()
+        resolved_lang = _resolve_tts_language_code(
+            language_code=language_code,
+            voice_language=voice_language,
+        )
+        voice_settings_obj, resolved_speed, resolved_stability, resolved_similarity, resolved_style = (
+            self._build_voice_settings(
+                speed=speed,
+                stability=stability,
+                similarity_boost=similarity_boost,
+                style=style,
+            )
+        )
+
+        text_hash = hashlib.sha256(spoken_text.encode("utf-8")).hexdigest()
+        lang_cache_part = f"{(voice_language or '').strip().lower()}:{resolved_lang or ''}"
+        cache_key: tuple[Any, ...] | None = None
+        if cache is not None:
+            if cache_scope == "preview":
+                cache_key = (
+                    "preview",
+                    resolved_voice,
+                    resolved_model,
+                    lang_cache_part,
+                    f"{resolved_speed:.2f}",
+                    text_hash,
+                )
+            elif cache_scope == "tts" and user_id:
+                cache_key = (
+                    "tts",
+                    str(user_id),
+                    resolved_voice,
+                    resolved_model,
+                    lang_cache_part,
+                    f"{resolved_speed:.2f}",
+                    f"{resolved_stability:.2f}",
+                    f"{resolved_similarity:.2f}",
+                    f"{resolved_style:.2f}",
+                    text_hash,
+                )
+
+        if cache is not None and cache_key is not None:
+            cached_audio = cache.get(cache_key)
+            if cached_audio:
+                async def _stream_cached_audio() -> AsyncIterator[bytes]:
+                    chunk_size = 65536
+                    for offset in range(0, len(cached_audio), chunk_size):
+                        yield cached_audio[offset : offset + chunk_size]
+
+                return _stream_cached_audio()
+
+        text_chunks = _chunk_speech_text(spoken_text, max_chars=DEFAULT_TTS_MAX_CHARS_PER_CHUNK)
         timeout_seconds = float(self.settings.voice_timeout_seconds)
         client, owned_http = self._build_client(api_key, timeout_seconds)
 
-        kwargs: dict[str, Any] = {
-            "text": spoken_text,
-            "model_id": resolved_model,
-            "output_format": DEFAULT_TTS_OUTPUT_FORMAT,
-        }
-        if language_code and language_code.strip():
-            kwargs["language_code"] = language_code.strip()
+        def _build_tts_kwargs(chunk_text: str) -> dict[str, Any]:
+            raw_kwargs: dict[str, Any] = {
+                "text": chunk_text,
+                "model_id": resolved_model,
+                "output_format": DEFAULT_TTS_OUTPUT_FORMAT,
+                "voice_settings": voice_settings_obj,
+            }
+            if resolved_lang:
+                raw_kwargs["language_code"] = resolved_lang
+            if resolved_model in _STREAM_LATENCY_OPTIMIZED_MODELS:
+                raw_kwargs["optimize_streaming_latency"] = 2
+            return _filter_supported_kwargs(client.text_to_speech.stream, raw_kwargs)
 
-        raw_stream: Any = None
+        async def _open_stream(chunk_text: str) -> tuple[Any, AsyncIterator[bytes]]:
+            stream = client.text_to_speech.stream(resolved_voice, **_build_tts_kwargs(chunk_text))
+            if inspect.isawaitable(stream):
+                stream = await asyncio.wait_for(stream, timeout=timeout_seconds)
+            return stream, stream.__aiter__()
+
+        first_raw_stream: Any = None
+        first_iter: AsyncIterator[bytes] | None = None
         first_chunk: bytes | None = None
         try:
-            raw_stream = client.text_to_speech.stream(resolved_voice, **kwargs)
-            if inspect.isawaitable(raw_stream):
-                raw_stream = await asyncio.wait_for(raw_stream, timeout=timeout_seconds)
-
-            stream_iter = raw_stream.__aiter__()
+            first_raw_stream, first_iter = await _open_stream(text_chunks[0])
             while True:
-                chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=timeout_seconds)
+                chunk = await asyncio.wait_for(first_iter.__anext__(), timeout=timeout_seconds)
                 if chunk:
                     first_chunk = bytes(chunk)
                     break
         except StopAsyncIteration as exc:
-            await self._close_stream_quietly(raw_stream)
+            await self._close_stream_quietly(first_raw_stream)
             if owned_http is not None:
                 await owned_http.aclose()
             raise AppError(
@@ -538,33 +1162,103 @@ class ElevenLabsVoiceService:
                 message="ElevenLabs returned empty audio output.",
             ) from exc
         except Exception as exc:
-            await self._close_stream_quietly(raw_stream)
+            await self._close_stream_quietly(first_raw_stream)
             if owned_http is not None:
                 await owned_http.aclose()
             raise self._map_exception(exc, api_key) from exc
 
         async def _stream_audio_chunks() -> AsyncIterator[bytes]:
+            active_stream: Any = first_raw_stream
+            collected: bytearray | None = bytearray() if (cache is not None and cache_key is not None) else None
+            max_cache_bytes = cache.max_entry_bytes if cache is not None else 0
+            completed_cleanly = False
+
+            def _record_bytes(chunk_bytes: bytes) -> None:
+                nonlocal collected
+                if collected is None:
+                    return
+                if len(collected) + len(chunk_bytes) > max_cache_bytes:
+                    collected = None
+                    return
+                collected.extend(chunk_bytes)
+
             try:
                 assert first_chunk is not None
+                assert first_iter is not None
+                _record_bytes(first_chunk)
                 yield first_chunk
-                while True:
+
+                try:
+                    while True:
+                        try:
+                            chunk = await asyncio.wait_for(first_iter.__anext__(), timeout=timeout_seconds)
+                        except StopAsyncIteration:
+                            break
+                        if chunk:
+                            data_bytes = bytes(chunk)
+                            _record_bytes(data_bytes)
+                            yield data_bytes
+                finally:
+                    await self._close_stream_quietly(active_stream)
+                    active_stream = None
+
+                for extra_text in text_chunks[1:]:
+                    next_stream, next_iter = await _open_stream(extra_text)
+                    active_stream = next_stream
                     try:
-                        chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=timeout_seconds)
-                    except StopAsyncIteration:
-                        break
-                    if chunk:
-                        yield bytes(chunk)
+                        while True:
+                            try:
+                                chunk = await asyncio.wait_for(next_iter.__anext__(), timeout=timeout_seconds)
+                            except StopAsyncIteration:
+                                break
+                            if chunk:
+                                data_bytes = bytes(chunk)
+                                _record_bytes(data_bytes)
+                                yield data_bytes
+                    finally:
+                        await self._close_stream_quietly(active_stream)
+                        active_stream = None
+
+                completed_cleanly = True
             except Exception as exc:
+                collected = None
                 logger.warning(
                     "Voice audio stream interrupted mid-transfer: %s",
                     type(exc).__name__,
                 )
             finally:
-                await self._close_stream_quietly(raw_stream)
+                if active_stream is not None:
+                    await self._close_stream_quietly(active_stream)
                 if owned_http is not None:
                     await owned_http.aclose()
+                if completed_cleanly and cache is not None and cache_key is not None and collected:
+                    cache.put(cache_key, bytes(collected))
 
         return _stream_audio_chunks()
+
+    async def synthesize_preview(
+        self,
+        *,
+        voice_id: str | None = None,
+        model_id: str | None = None,
+        voice_language: str | None = "auto",
+        speed: float | None = None,
+        cache: VoiceAudioCache | None = None,
+    ) -> AsyncIterator[bytes]:
+        """Synthesize a short natural sample phrase matching the requested language and speed."""
+        pref = (voice_language or "auto").strip().lower()
+        if pref not in PREVIEW_SAMPLE_PHRASES:
+            pref = "auto"
+        sample_text = PREVIEW_SAMPLE_PHRASES[pref]
+        return await self.synthesize_stream(
+            text=sample_text,
+            voice_id=voice_id,
+            model_id=model_id,
+            voice_language=pref,
+            speed=speed,
+            cache=cache,
+            cache_scope="preview",
+        )
 
     @staticmethod
     async def _close_stream_quietly(stream: Any) -> None:

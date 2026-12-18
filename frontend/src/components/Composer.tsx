@@ -1,8 +1,33 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { AlertCircle, ArrowUp, Globe, ImagePlus, Loader2, Mic, Paperclip, Square, X } from 'lucide-react';
-import type { FeatureFlags } from '../types/api';
+import type { FeatureFlags, VoiceTranscribeResponse } from '../types/api';
 
 type VoiceCaptureState = 'idle' | 'requesting' | 'recording' | 'transcribing';
+
+function formatDetectedVoiceLabel(res: VoiceTranscribeResponse): string | null {
+  const style = (res.detected_style || '').trim().toLowerCase();
+  if (style === 'tanglish') return 'Tanglish';
+  if (style === 'tamil') return 'Tamil';
+  if (style === 'english') return 'English';
+  if (style === 'hindi') return 'Hindi';
+  if (style === 'mixed') return 'Tamil / English';
+
+  const candidates = [
+    ...(Array.isArray(res.detected_languages) ? res.detected_languages : []),
+    res.language_code || '',
+  ];
+  for (const raw of candidates) {
+    const norm = raw.trim().toLowerCase();
+    if (!norm) continue;
+    if (norm === 'tanglish') return 'Tanglish';
+    if (norm === 'ta' || norm === 'tam' || norm === 'ta-in' || norm === 'tamil') return 'Tamil';
+    if (norm === 'en' || norm === 'eng' || norm === 'en-in' || norm === 'en-us' || norm === 'english') {
+      return 'English';
+    }
+    if (norm === 'hi' || norm === 'hin' || norm === 'hindi') return 'Hindi';
+  }
+  return null;
+}
 
 function formatRecordingDuration(totalSeconds: number): string {
   const mins = Math.floor(totalSeconds / 60);
@@ -72,7 +97,12 @@ interface ComposerProps {
   models?: string[];
   selectedModel?: string;
   onSelectModel?: (model: string) => void;
-  onTranscribeVoice?: (audioBlob: Blob, filename: string, signal: AbortSignal) => Promise<string>;
+  onTranscribeVoice?: (
+    audioBlob: Blob,
+    filename: string,
+    signal: AbortSignal
+  ) => Promise<VoiceTranscribeResponse | string>;
+  onVoiceTranscribed?: (result: VoiceTranscribeResponse | null) => void;
 }
 
 export function Composer({
@@ -92,6 +122,7 @@ export function Composer({
   selectedModel,
   onSelectModel,
   onTranscribeVoice,
+  onVoiceTranscribed,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -101,6 +132,7 @@ export function Composer({
   const [voiceState, setVoiceState] = useState<VoiceCaptureState>('idle');
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [detectedVoiceLabel, setDetectedVoiceLabel] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
   const valueRef = useRef(value);
@@ -109,6 +141,8 @@ export function Composer({
   onChangeRef.current = onChange;
   const onTranscribeVoiceRef = useRef(onTranscribeVoice);
   onTranscribeVoiceRef.current = onTranscribeVoice;
+  const onVoiceTranscribedRef = useRef(onVoiceTranscribed);
+  onVoiceTranscribedRef.current = onVoiceTranscribed;
 
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -116,6 +150,28 @@ export function Composer({
   const recordingIntentRef = useRef<'transcribe' | 'cancel' | null>(null);
   const requestCancelledRef = useRef(false);
   const transcribeAbortRef = useRef<AbortController | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioMeterIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const audioMeterStatsRef = useRef<{ sampleCount: number; maxPeakRms: number }>({
+    sampleCount: 0,
+    maxPeakRms: 0,
+  });
+
+  const stopAudioMeter = useCallback(() => {
+    if (audioMeterIntervalRef.current !== null) {
+      clearInterval(audioMeterIntervalRef.current);
+      audioMeterIntervalRef.current = null;
+    }
+    const ctx = audioContextRef.current;
+    audioContextRef.current = null;
+    if (ctx) {
+      try {
+        void ctx.close();
+      } catch {
+        // ignore AudioContext close errors
+      }
+    }
+  }, []);
 
   const clearRecordingTimer = useCallback(() => {
     if (recordingTimerRef.current !== null) {
@@ -125,6 +181,7 @@ export function Composer({
   }, []);
 
   const stopMediaTracks = useCallback(() => {
+    stopAudioMeter();
     const stream = mediaStreamRef.current;
     if (!stream) return;
     for (const track of stream.getTracks()) {
@@ -135,7 +192,7 @@ export function Composer({
       }
     }
     mediaStreamRef.current = null;
-  }, []);
+  }, [stopAudioMeter]);
 
   const cleanupVoiceResources = useCallback(() => {
     requestCancelledRef.current = true;
@@ -182,8 +239,16 @@ export function Composer({
       setVoiceState('idle');
       setRecordingSeconds(0);
       setVoiceError(null);
+      setDetectedVoiceLabel(null);
     }
   }, [features.voice, cleanupVoiceResources]);
+
+  useEffect(() => {
+    if (!value.trim() && detectedVoiceLabel) {
+      setDetectedVoiceLabel(null);
+      onVoiceTranscribedRef.current?.(null);
+    }
+  }, [value, detectedVoiceLabel]);
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -338,6 +403,7 @@ export function Composer({
 
         const intent = recordingIntentRef.current;
         recordingIntentRef.current = null;
+        const meterSnapshot = { ...audioMeterStatsRef.current };
         const chunks = sessionChunks.splice(0, sessionChunks.length);
 
         if (intent === 'cancel' || !mountedRef.current) {
@@ -363,6 +429,15 @@ export function Composer({
           return;
         }
 
+        if (meterSnapshot.sampleCount >= 5 && meterSnapshot.maxPeakRms < 0.001) {
+          setRecordingSeconds(0);
+          setVoiceState('idle');
+          setVoiceError(
+            'No speech audio was detected (microphone appeared silent). Check your mic and try again.'
+          );
+          return;
+        }
+
         const transcribeHandler = onTranscribeVoiceRef.current;
         if (!transcribeHandler) {
           setRecordingSeconds(0);
@@ -378,13 +453,15 @@ export function Composer({
 
         try {
           const filename = `voice-recording.${extensionFromMimeType(cleanMime)}`;
-          const transcript = await transcribeHandler(audioBlob, filename, controller.signal);
+          const rawResult = await transcribeHandler(audioBlob, filename, controller.signal);
           if (!mountedRef.current || controller.signal.aborted) {
             return;
           }
-          const cleaned = transcript.trim();
-          if (!cleaned) {
-            setVoiceError('No speech was detected in the recording. Please try again.');
+          const result: VoiceTranscribeResponse =
+            typeof rawResult === 'string' ? { text: rawResult } : rawResult;
+          const cleaned = (result.text || '').trim();
+          if (result.speech_detected === false || !cleaned) {
+            setVoiceError('No clear speech was detected in the recording. Please try speaking again.');
             return;
           }
           const currentDraft = valueRef.current;
@@ -396,6 +473,8 @@ export function Composer({
             ? cleaned
             : `${currentDraft} ${cleaned}`;
           onChangeRef.current(nextDraft);
+          setDetectedVoiceLabel(formatDetectedVoiceLabel(result));
+          onVoiceTranscribedRef.current?.(result);
           textareaRef.current?.focus();
         } catch (err) {
           if (
@@ -419,6 +498,48 @@ export function Composer({
           }
         }
       };
+
+      audioMeterStatsRef.current = { sampleCount: 0, maxPeakRms: 0 };
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (typeof AudioCtx === 'function') {
+          const ctx = new AudioCtx();
+          if (
+            typeof ctx.createMediaStreamSource === 'function' &&
+            typeof ctx.createAnalyser === 'function'
+          ) {
+            audioContextRef.current = ctx;
+            const source = ctx.createMediaStreamSource(acquiredStream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            source.connect(analyser);
+            const samples = new Uint8Array(analyser.frequencyBinCount);
+            audioMeterIntervalRef.current = setInterval(() => {
+              try {
+                analyser.getByteTimeDomainData(samples);
+                let sumSquares = 0;
+                for (let i = 0; i < samples.length; i += 1) {
+                  const centered = (samples[i] - 128) / 128;
+                  sumSquares += centered * centered;
+                }
+                const rms = Math.sqrt(sumSquares / Math.max(1, samples.length));
+                audioMeterStatsRef.current.sampleCount += 1;
+                if (rms > audioMeterStatsRef.current.maxPeakRms) {
+                  audioMeterStatsRef.current.maxPeakRms = rms;
+                }
+              } catch {
+                // ignore meter sampling errors
+              }
+            }, 60);
+          } else {
+            void ctx.close();
+          }
+        }
+      } catch {
+        stopAudioMeter();
+      }
 
       recorder.start();
       setVoiceState('recording');
@@ -569,20 +690,44 @@ export function Composer({
             </div>
           )}
 
-          {selectedFileName && (
-            <div className="px-2 pb-2 flex items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--z-highlight-soft)] border border-[var(--z-border-strong)] text-xs font-medium text-[var(--z-text-primary)]">
-                <Paperclip className="w-3 h-3 text-[var(--z-accent)] shrink-0" />
-                <span className="max-w-[200px] truncate">{selectedFileName}</span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedFileName(null)}
-                  aria-label="Remove attached file"
-                  className="p-0.5 rounded text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          {(selectedFileName || (features.voice && detectedVoiceLabel && value.trim().length > 0)) && (
+            <div className="px-2 pb-2 flex flex-wrap items-center gap-2">
+              {selectedFileName && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--z-highlight-soft)] border border-[var(--z-border-strong)] text-xs font-medium text-[var(--z-text-primary)]">
+                  <Paperclip className="w-3 h-3 text-[var(--z-accent)] shrink-0" />
+                  <span className="max-w-[200px] truncate">{selectedFileName}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFileName(null)}
+                    aria-label="Remove attached file"
+                    className="p-0.5 rounded text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
+
+              {features.voice && detectedVoiceLabel && value.trim().length > 0 && (
+                <span
+                  role="status"
+                  aria-label={`Detected voice language: ${detectedVoiceLabel}`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--z-highlight-soft)] border border-[var(--z-border-strong)] text-xs font-medium text-[var(--z-text-primary)]"
                 >
-                  <X className="w-3 h-3" />
-                </button>
-              </span>
+                  <Mic className="w-3 h-3 text-[var(--z-accent)] shrink-0" />
+                  <span>Detected: {detectedVoiceLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetectedVoiceLabel(null);
+                      onVoiceTranscribedRef.current?.(null);
+                    }}
+                    aria-label="Clear detected voice language"
+                    className="p-0.5 rounded text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              )}
             </div>
           )}
 

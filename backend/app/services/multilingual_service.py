@@ -18,26 +18,30 @@ _SCRIPT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("chinese_script", re.compile(r"[\u4E00-\u9FFF]")),
 )
 
-# High-confidence Romanized / transliterated & Latin-script language lexical patterns
-_TANGLISH_PATTERN = re.compile(
-    r"\b("
-    r"enaku|enakku|pannu|pannunga|pannalam|sollu|sollunga|epdi|eppadi|indha|intha|andha|entha|"
-    r"enna|edhu|ethu|aaguthu|aagudhu|iruku|irukku|irukeenga|irukka|illai|illa|venum|vendam|"
-    r"puriyala|puriyudhu|pathi|pathu|kathukodu|kathuko|ezhudhu|kudu|kudunga|vanakkam|nanri|"
-    r"romba|konjam|inniku|naalaiku|ippo|apram|avaroda|idhu|idhe|theriyala|nalla|seri|"
-    r"kitta|la|ku|oda|ta|kku|nu|ah"
+# Core distinctive Tanglish lexicon and contextual particle pairs (avoids bare la/da/pa/ah/ama false positives)
+_TANGLISH_STRONG_PATTERN = re.compile(
+    r"\b(?:"
+    r"enaku|enakku|pannu|pannunga|pannalam|pandra|panra|panren|pandren|"
+    r"sollu|sollunga|epdi|eppadi|indha|intha|andha|entha|"
+    r"enna|edhu|ethu|athu|adhu|adhe|aaguthu|aagudhu|aagala|aachu|aagum|"
+    r"iruku|irukku|iruken|irukken|irukeenga|irukka|illai|illa|"
+    r"venum|venuma|vendam|puriyala|puriyudhu|pathi|pathu|"
+    r"kathukodu|kathuko|ezhudhu|kudu|kudunga|vanakkam|nanri|nandri|"
+    r"romba|konjam|inniku|naalaiku|ippo|apram|avaroda|idhu|idhe|"
+    r"theriyala|theriyum|theriyadhu|theriyathu|nalla|seri|paaru|varuthu|mudiyala|"
+    r"aama|enga|yaaru|yaru|eppo|podu|vaanga|ponga|"
+    r"(?:tamil|tanglish|english|python|java|javascript|typescript|react|fastapi|"
+    r"backend|back\s+end|frontend|front\s+end|api|database|sql|code|error|bug|"
+    r"voice|speech|audio|text|file|line|loop|function|class|"
+    r"simple|easy|short|clear|fast|slow|step|detail|details|brief|example)"
+    r"(?:\s+|-)+(?:la|ku|kku|oda|ah)"
     r")\b",
     re.IGNORECASE,
 )
 
-# Core distinctive Tanglish words without short particle ambiguities for primary mix detection
-_TANGLISH_STRONG_PATTERN = re.compile(
-    r"\b("
-    r"enaku|enakku|pannu|pannunga|pannalam|sollu|sollunga|epdi|eppadi|indha|intha|andha|"
-    r"aaguthu|aagudhu|iruku|irukku|irukeenga|venum|vendam|puriyala|puriyudhu|pathi|"
-    r"kathukodu|kathuko|ezhudhu|kudunga|vanakkam|nanri|romba|konjam|inniku|naalaiku|"
-    r"ippo|apram|avaroda|idhu|idhe|theriyala|enna\s+purpose|easy\s+ah|tamil\s+la"
-    r")\b",
+# Secondary phonetic spellings emitted by STT (checked only when STT metadata hints Tamil or low-confidence EN)
+_TANGLISH_STT_RELAXED_PATTERN = re.compile(
+    r"\b(?:panu|panunga|solu|solunga|kudhu|achu|kitta|iruka|epadi)\b",
     re.IGNORECASE,
 )
 
@@ -104,36 +108,71 @@ _ENGLISH_LEXICAL_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# Explicit target response language override patterns (preference vs message language)
+# Explicit target response language override patterns (mixed styles checked before pure languages)
+_TARGET_VERB_PREFIX = r"(?:in|reply\s+in|respond\s+in|answer\s+in|speak\s+in|talk\s+in|translate\s+to)"
 _EXPLICIT_TARGET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("English", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|translate\s+to)\s+english\b|\benglish\s+(?:la|mein|only)\b", re.IGNORECASE)),
-    ("Tamil", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|translate\s+to)\s+tamil\b|\btamil\s+la\b|தமிழில்", re.IGNORECASE)),
-    ("Tanglish", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in)\s+tanglish\b|\btanglish\s+la\b", re.IGNORECASE)),
-    ("Hindi", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|translate\s+to)\s+hindi\b|\bhindi\s+mein\b|हिंदी\s+में", re.IGNORECASE)),
-    ("Hinglish", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in)\s+hinglish\b|\bhinglish\s+mein\b", re.IGNORECASE)),
-    ("Telugu", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|translate\s+to)\s+telugu\b|తెలుగులో", re.IGNORECASE)),
-    ("Malayalam", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|translate\s+to)\s+malayalam\b|മലയാളത്തിൽ", re.IGNORECASE)),
-    ("Kannada", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|translate\s+to)\s+kannada\b|ಕನ್ನಡದಲ್ಲಿ", re.IGNORECASE)),
-    ("Bengali", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|translate\s+to)\s+(?:bengali|bangla)\b|বাংলায়", re.IGNORECASE)),
-    ("Spanish", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|en|translate\s+to)\s+(?:spanish|español|espanol)\b", re.IGNORECASE)),
-    ("French", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|en|translate\s+to)\s+(?:french|français|francais)\b", re.IGNORECASE)),
-    ("German", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|auf|translate\s+to)\s+(?:german|deutsch)\b", re.IGNORECASE)),
-    ("Arabic", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|translate\s+to)\s+arabic\b|بالعربية", re.IGNORECASE)),
-    ("Portuguese", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|em|translate\s+to)\s+(?:portuguese|português|portugues)\b", re.IGNORECASE)),
-    ("Japanese", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|translate\s+to)\s+japanese\b|日本語で", re.IGNORECASE)),
-    ("Korean", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|translate\s+to)\s+korean\b|한국어로", re.IGNORECASE)),
-    ("Chinese", re.compile(r"\b(?:in|reply\s+in|respond\s+in|answer\s+in|translate\s+to)\s+(?:chinese|mandarin)\b|用中文", re.IGNORECASE)),
+    (
+        "Tanglish",
+        re.compile(
+            rf"\b(?:{_TARGET_VERB_PREFIX}\s+tanglish|tanglish(?:\s+|-)+la|"
+            r"tamil[\s-]+(?:and\s+)?english(?:\s+mix)?(?:\s+(?:la|only))?|"
+            r"english[\s-]+(?:and\s+)?tamil(?:\s+mix)?(?:\s+(?:la|only))?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "Hinglish",
+        re.compile(
+            rf"\b(?:{_TARGET_VERB_PREFIX}\s+hinglish|hinglish(?:\s+|-)+mein|"
+            r"hindi[\s-]+(?:and\s+)?english(?:\s+mix)?(?:\s+(?:mein|only))?|"
+            r"english[\s-]+(?:and\s+)?hindi(?:\s+mix)?(?:\s+(?:mein|only))?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "Tamil",
+        re.compile(
+            rf"\b{_TARGET_VERB_PREFIX}\s+tamil\b|\btamil(?:\s+|-)+la\b|தமிழில்",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "Hindi",
+        re.compile(
+            rf"\b{_TARGET_VERB_PREFIX}\s+hindi\b|\bhindi(?:\s+|-)+mein\b|हिंदी\s+में",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "English",
+        re.compile(
+            rf"\b{_TARGET_VERB_PREFIX}\s+english\b|\benglish(?:\s+|-)+(?:la|mein|only)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    ("Telugu", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+telugu\b|తెలుగులో", re.IGNORECASE)),
+    ("Malayalam", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+malayalam\b|മലയാളത്തിൽ", re.IGNORECASE)),
+    ("Kannada", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+kannada\b|ಕನ್ನಡದಲ್ಲಿ", re.IGNORECASE)),
+    ("Bengali", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+(?:bengali|bangla)\b|বাংলায়", re.IGNORECASE)),
+    ("Spanish", re.compile(rf"\b(?:{_TARGET_VERB_PREFIX}|en)\s+(?:spanish|español|espanol)\b", re.IGNORECASE)),
+    ("French", re.compile(rf"\b(?:{_TARGET_VERB_PREFIX}|en)\s+(?:french|français|francais)\b", re.IGNORECASE)),
+    ("German", re.compile(rf"\b(?:{_TARGET_VERB_PREFIX}|auf)\s+(?:german|deutsch)\b", re.IGNORECASE)),
+    ("Arabic", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+arabic\b|بالعربية", re.IGNORECASE)),
+    ("Portuguese", re.compile(rf"\b(?:{_TARGET_VERB_PREFIX}|em)\s+(?:portuguese|português|portugues)\b", re.IGNORECASE)),
+    ("Japanese", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+japanese\b|日本語で", re.IGNORECASE)),
+    ("Korean", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+korean\b|한국어로", re.IGNORECASE)),
+    ("Chinese", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+(?:chinese|mandarin)\b|用中文", re.IGNORECASE)),
 )
 
 # Multilingual conversational follow-up / continuation markers across scripts & romanizations
 MULTILINGUAL_FOLLOWUP_PATTERN = re.compile(
     r"(?:"
-    r"\b(?:idhu|idhe|athu|adhu|adhe|ippo|apram|innoru|melum|en\s+code|idha|adhoda|avar|avanga|avaru|avaroda|"
-    r"iska|iski|iske|isko|isme|uske|uska|uski|unko|unka|ab|phir|aur\s+detail|samjhao|batao\s+aur|"
+    r"\b(?:idhu|idhe|athu|adhu|adhe|apram|innoru|melum|en\s+code|idha|adhoda|avar|avanga|avaru|avaroda|"
+    r"iska|iski|iske|isko|isme|uske|uska|uski|unko|unka|phir|aur\s+detail|samjhao|batao\s+aur|"
     r"eso|esto|esta|este|sobre\s+eso|más\s+detalles|mas\s+detalles|por\s+qué|como\s+asi|"
     r"cela|ça|celui|plus\s+de\s+détails|das|dazu|warum|mehr\s+details|isso|isto|sobre\s+isso)\b"
-    r"|இது|இதை|அது|அதை|இப்போ|மேலும்|எப்படி|அவர்"
-    r"|यह|ये|वह|वो|इस|उस|इसका|उसका|अब|और\s+बताओ|कैसे"
+    r"|இது|இதை|அது|அதை|மேலும்|எப்படி|அவர்"
+    r"|यह|ये|वह|वो|इस|उस|इसका|उसका|और\s+बताओ|कैसे"
     r"|هذا|هذه|ذلك|كيف|لماذا|أخبرني\s+المزيد|بالتفصيل"
     r"|これ|それ|あれ|もっと詳しく|なぜ"
     r"|이것|그것|더\s+자세히|왜"
@@ -163,10 +202,12 @@ MULTILINGUAL_GREETING_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# Multilingual real-time news/price/score intent markers (so time-sensitive queries trigger search)
+# Multilingual real-time news/price/score intent markers (avoids bare ippo/abhi false positives on coding prompts)
 MULTILINGUAL_REALTIME_PATTERN = re.compile(
     r"(?:"
-    r"\b(?:inniku|indru|ippo|aaj|abhi|taza|taaza|khabar|samachar|bhav|daam|keemat|score\s+kya|rate\s+enna|"
+    r"\b(?:inniku|indru|aaj|taza|taaza|khabar|samachar|bhav|daam|keemat|score\s+(?:kya|enna)|rate\s+(?:enna|kya)|"
+    r"(?:ippo|abhi)\s+(?:enna\s+|kya\s+)?(?:news|weather|mausam|score|rate|price|khabar|samachar|bhav|daam|keemat|match|winner|gold|bitcoin)|"
+    r"(?:rate|score|price|news|weather|mausam|bhav|daam|keemat)\s+(?:ippo|abhi)|"
     r"hoy|ahora|noticias|precio|clima|pron[oó]stico|hoy\s+en\s+d[ií]a|"
     r"aujourd'hui|maintenant|actualit[eé]s|prix|m[eé]t[eé]o|"
     r"heute|jetzt|nachrichten|preis|wetter|"
@@ -245,8 +286,14 @@ class MultilingualTurnProfile:
             )
         elif self.style_label == "tanglish":
             parts.append("- Preferred response mirror: natural conversational Tanglish (Tamil-English mix) with English technical terms.")
+        elif self.style_label == "tamil_script":
+            parts.append("- Preferred response mirror: natural conversational Tamil script (தமிழ்) keeping standard English technical terms intact.")
+        elif self.style_label == "tamil_english":
+            parts.append("- Preferred response mirror: natural Tamil script blended with English technical terms matching the user's phrasing.")
         elif self.style_label == "hinglish":
             parts.append("- Preferred response mirror: natural conversational Hinglish (Hindi-English mix) with English technical terms.")
+        elif self.style_label == "hindi_script":
+            parts.append("- Preferred response mirror: natural conversational Hindi (हिन्दी) keeping standard English technical terms intact.")
         elif self.style_label != "english":
             parts.append("- Preferred response mirror: match the dominant language/script and mixture of the user's latest message.")
         if self.switched_language and self.previous_style:
@@ -254,6 +301,165 @@ class MultilingualTurnProfile:
                 f"- Note: The user switched style from {self.previous_style} to {self.style_label}. Do NOT reset conversation memory; continue seamlessly in the current style."
             )
         return "\n".join(parts)
+
+
+_ISO_LANGUAGE_ALIASES: dict[str, str | None] = {
+    "auto": None,
+    "tanglish": None,
+    "hinglish": None,
+    "spanglish": None,
+    "taglish": None,
+    "ta": "ta",
+    "tam": "ta",
+    "tamil": "ta",
+    "en": "en",
+    "eng": "en",
+    "english": "en",
+    "hi": "hi",
+    "hin": "hi",
+    "hindi": "hi",
+    "te": "te",
+    "tel": "te",
+    "telugu": "te",
+    "ml": "ml",
+    "mal": "ml",
+    "malayalam": "ml",
+    "kn": "kn",
+    "kan": "kn",
+    "kannada": "kn",
+    "bn": "bn",
+    "ben": "bn",
+    "bengali": "bn",
+    "bangla": "bn",
+    "es": "es",
+    "spa": "es",
+    "spanish": "es",
+    "fr": "fr",
+    "fra": "fr",
+    "fre": "fr",
+    "french": "fr",
+    "de": "de",
+    "deu": "de",
+    "ger": "de",
+    "german": "de",
+    "pt": "pt",
+    "por": "pt",
+    "portuguese": "pt",
+    "ar": "ar",
+    "ara": "ar",
+    "arabic": "ar",
+    "ja": "ja",
+    "jpn": "ja",
+    "japanese": "ja",
+    "ko": "ko",
+    "kor": "ko",
+    "korean": "ko",
+    "zh": "zh",
+    "zho": "zh",
+    "chi": "zh",
+    "chinese": "zh",
+    "tl": "tl",
+    "tgl": "tl",
+    "fil": "tl",
+    "tagalog": "tl",
+    "filipino": "tl",
+}
+
+
+def normalize_language_code(code: str | None) -> str | None:
+    """Normalize ISO-639-1/3, BCP-47, and named language values to ISO-639-1 (or None for auto/mixed)."""
+    if not isinstance(code, str):
+        return None
+    cleaned = code.strip().lower().replace("_", "-")
+    if not cleaned:
+        return None
+    if cleaned in _ISO_LANGUAGE_ALIASES:
+        return _ISO_LANGUAGE_ALIASES[cleaned]
+    if "-" in cleaned:
+        base = cleaned.split("-", 1)[0]
+        if base in _ISO_LANGUAGE_ALIASES:
+            return _ISO_LANGUAGE_ALIASES[base]
+    return None
+
+
+def classify_voice_transcript(
+    text: str,
+    *,
+    stt_language_code: str | None = None,
+    stt_probability: float | None = None,
+) -> tuple[str, tuple[str, ...]]:
+    """Classify an STT transcript into (detected_style, detected_languages) using text and STT hints."""
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return ("english", ("english",))
+
+    signals, style_label, _, _ = analyze_message_style(cleaned)
+    signal_list = list(signals)
+    stt_lang = normalize_language_code(stt_language_code)
+    has_latin = bool(re.search(r"[A-Za-z]", cleaned))
+
+    if style_label == "english" and has_latin:
+        relaxed_tanglish_hit = bool(_TANGLISH_STT_RELAXED_PATTERN.search(cleaned))
+        if stt_lang == "ta" and "tamil_script" not in signal_list:
+            if relaxed_tanglish_hit or stt_probability is None or stt_probability >= 0.55:
+                style_label = "tanglish"
+                if "tamil_translit" not in signal_list:
+                    signal_list.insert(0, "tamil_translit")
+        elif stt_lang == "en" and stt_probability is not None and stt_probability < 0.6:
+            if relaxed_tanglish_hit or _TANGLISH_STRONG_PATTERN.search(cleaned):
+                style_label = "tanglish"
+                if "tamil_translit" not in signal_list:
+                    signal_list.insert(0, "tamil_translit")
+        elif stt_lang == "hi" and "hindi_script" not in signal_list:
+            if _HINGLISH_STRONG_PATTERN.search(cleaned) or stt_probability is None or stt_probability >= 0.6:
+                style_label = "hinglish"
+                if "hindi_translit" not in signal_list:
+                    signal_list.insert(0, "hindi_translit")
+
+    return style_label, tuple(dict.fromkeys(signal_list))
+
+
+def build_voice_style_guidance(target_style: str, *, explicit_override: bool = False) -> str:
+    """Build concise spoken-delivery instructions exclusively for active voice_mode turns."""
+    normalized = (target_style or "english").strip().lower()
+    override_note = (
+        " Use this language/style for this spoken reply even if the user prompt used another language."
+        if explicit_override
+        else ""
+    )
+
+    if normalized in {"tamil", "tamil_script", "tamil_english"}:
+        style_line = (
+            "Respond in natural, conversational spoken Tamil (தமிழ்) rather than overly stiff literary prose, "
+            "keeping standard English technical and programming terms (such as Python, API, React, function, loop) intact so speech synthesis pronounces them clearly."
+        )
+    elif normalized == "tanglish":
+        style_line = (
+            "Respond in natural conversational Tanglish (a smooth Tamil-English spoken blend in clear phrasing), "
+            "keeping English technical and programming terms intact."
+        )
+    elif normalized in {"hindi", "hindi_script", "hindi_english", "hinglish"}:
+        style_line = (
+            "Respond in clear, natural conversational Hindi (or natural Hinglish when the user mixes English) "
+            "while keeping standard English technical and programming terms intact."
+        )
+    elif normalized == "english":
+        style_line = (
+            "Respond in clear, natural neutral Indian English phrasing — warm, crisp, and globally understandable "
+            "without exaggerated or forced slang."
+        )
+    else:
+        style_line = (
+            f"Respond in clear, natural conversational {normalized} suitable for speech playback, "
+            "keeping standard technical terms intact."
+        )
+
+    return (
+        "\n\nVoice Mode Spoken Delivery Guidance:\n"
+        f"- {style_line}{override_note}\n"
+        "- Use concise, well-paced sentences suited for natural audio playback; avoid raw Markdown tables, "
+        "excessive symbol clutter, or reading long URLs aloud unless explicitly requested."
+    )
 
 
 def detect_explicit_language_preference(prompt: str) -> str | None:
@@ -352,6 +558,9 @@ def analyze_message_style(text: str) -> tuple[tuple[str, ...], str, bool, bool]:
         style_label = non_english_signals[0]
     else:
         style_label = "english"
+
+    if style_label in {"tamil_english", "hindi_english", "arabic_english"} and "english" not in unique_signals:
+        unique_signals = (*unique_signals, "english")
 
     return unique_signals or ("english",), style_label, is_code_switched, is_transliterated
 

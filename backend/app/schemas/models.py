@@ -6,6 +6,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.voice import (
+    DEFAULT_CURATED_VOICE_ID,
+    VoiceLanguagePreference,
+    VoiceOption,
+    _validate_optional_identifier,
+)
+
 
 class FeatureFlags(BaseModel):
     memory: bool = False
@@ -35,6 +42,11 @@ class PublicConfigResponse(BaseModel):
     default_image_model: str = "gemini-2.5-flash-image"
     image_models: list[str] = Field(default_factory=list)
     image_aspect_ratios: list[str] = Field(default_factory=list)
+    default_voice_id: str = DEFAULT_CURATED_VOICE_ID
+    default_voice_language: VoiceLanguagePreference = "auto"
+    default_voice_speed: float = 1.0
+    voice_languages: list[str] = Field(default_factory=list)
+    voice_options: list[VoiceOption] = Field(default_factory=list)
 
 
 class HealthResponse(BaseModel):
@@ -68,6 +80,11 @@ class SettingsResponse(BaseModel):
     max_tokens: int
     system_prompt: str
     web_search_enabled: bool = True
+    voice_enabled: bool = True
+    voice_id: str = DEFAULT_CURATED_VOICE_ID
+    voice_language: VoiceLanguagePreference = "auto"
+    voice_speed: float = 1.0
+    voice_auto_detect: bool = True
     features: FeatureFlags
 
 
@@ -81,6 +98,24 @@ class UpdateSettingsRequest(BaseModel):
     max_tokens: int | None = Field(default=None, ge=64, le=32768)
     system_prompt: str | None = Field(default=None, max_length=4000)
     web_search_enabled: bool | None = None
+    voice_enabled: bool | None = None
+    voice_id: str | None = Field(default=None, max_length=128)
+    voice_language: VoiceLanguagePreference | None = None
+    voice_speed: float | None = Field(default=None, ge=0.7, le=1.2)
+    voice_auto_detect: bool | None = None
+
+    @field_validator("voice_id")
+    @classmethod
+    def validate_voice_id(cls, v: str | None) -> str | None:
+        return _validate_optional_identifier(v)
+
+    @field_validator("voice_language", mode="before")
+    @classmethod
+    def normalize_voice_language(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            cleaned = v.strip().lower()
+            return cleaned or None
+        return v
 
     @field_validator("avatar_url")
     @classmethod
@@ -152,6 +187,26 @@ class ChatStreamRequest(BaseModel):
     target_message_id: UUID | None = None
     web_search: bool | None = None
     model_overrides: UserModelSettings | None = None
+    voice_mode: bool = False
+    voice_language: VoiceLanguagePreference | None = None
+    stt_language_code: str | None = Field(default=None, max_length=16)
+    stt_language_probability: float | None = Field(default=None, ge=0.0, le=1.0)
+
+    @field_validator("voice_language", mode="before")
+    @classmethod
+    def normalize_voice_language(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            cleaned = v.strip().lower()
+            return cleaned or None
+        return v
+
+    @field_validator("stt_language_code")
+    @classmethod
+    def normalize_stt_language_code(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned or None
 
     @field_validator("content")
     @classmethod

@@ -15,6 +15,23 @@ export interface PublicProviderInfo {
   models: string[];
 }
 
+export type VoiceLanguagePreference = 'auto' | 'english' | 'tamil' | 'tanglish';
+
+export interface VoiceOption {
+  id: string;
+  name: string;
+  accent: string;
+  gender?: string | null;
+  category: string;
+  description: string;
+  recommended_for: string;
+}
+
+export interface VoiceCatalogResponse {
+  default_voice_id: string;
+  voices: VoiceOption[];
+}
+
 export interface PublicConfig {
   app_name: string;
   default_provider: string;
@@ -28,6 +45,11 @@ export interface PublicConfig {
   default_image_model?: string;
   image_models?: string[];
   image_aspect_ratios?: string[];
+  default_voice_id?: string;
+  default_voice_language?: VoiceLanguagePreference;
+  default_voice_speed?: number;
+  voice_languages?: string[];
+  voice_options?: VoiceOption[];
 }
 
 export type ImageAspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
@@ -83,6 +105,11 @@ export interface UserSettings {
   max_tokens: number;
   system_prompt: string;
   web_search_enabled: boolean;
+  voice_enabled?: boolean;
+  voice_id?: string;
+  voice_language?: VoiceLanguagePreference;
+  voice_speed?: number;
+  voice_auto_detect?: boolean;
   features: FeatureFlags;
 }
 
@@ -96,6 +123,23 @@ export interface UpdateSettingsPayload {
   max_tokens?: number;
   system_prompt?: string;
   web_search_enabled?: boolean;
+  voice_enabled?: boolean;
+  voice_id?: string;
+  voice_language?: VoiceLanguagePreference;
+  voice_speed?: number;
+  voice_auto_detect?: boolean;
+}
+
+export interface ChatStreamRequest {
+  conversation_id?: string | null;
+  content?: string;
+  regenerate?: boolean;
+  target_message_id?: string;
+  web_search?: boolean;
+  voice_mode?: boolean;
+  voice_language?: VoiceLanguagePreference;
+  stt_language_code?: string;
+  stt_language_probability?: number;
 }
 
 export interface Conversation {
@@ -188,6 +232,9 @@ export interface VoiceTranscribeResponse {
   language_probability?: number | null;
   audio_duration_secs?: number | null;
   model_id?: string;
+  detected_style?: string | null;
+  detected_languages?: string[];
+  speech_detected?: boolean;
 }
 
 export interface VoiceSynthesizePayload {
@@ -195,9 +242,19 @@ export interface VoiceSynthesizePayload {
   voice_id?: string | null;
   model_id?: string | null;
   language_code?: string | null;
+  voice_language?: VoiceLanguagePreference | null;
+  speed?: number | null;
+}
+
+export interface VoicePreviewPayload {
+  voice_id?: string | null;
+  voice_language?: VoiceLanguagePreference | null;
+  speed?: number | null;
 }
 
 export type VoicePlaybackStatus = 'idle' | 'loading' | 'playing' | 'paused' | 'error';
+
+export type VoicePreviewStatus = 'idle' | 'loading' | 'playing' | 'error';
 
 export interface VoicePlaybackState {
   messageId: string | null;

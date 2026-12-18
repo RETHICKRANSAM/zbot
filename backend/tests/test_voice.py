@@ -12,7 +12,12 @@ import httpx
 import pytest
 from elevenlabs.core.api_error import ApiError
 
-from app.services.voice_service import prepare_text_for_speech, redact_voice_secrets
+from app.services.voice_service import (
+    VoiceAudioCache,
+    _chunk_speech_text,
+    prepare_text_for_speech,
+    redact_voice_secrets,
+)
 from tests.conftest import USER_A_ID, USER_B_ID, make_jwt
 
 # Minimal valid binary headers for all supported audio containers
@@ -35,9 +40,11 @@ class FakeElevenLabsClient:
         *,
         stt_handler: Any | None = None,
         tts_handler: Any | None = None,
+        voices_handler: Any | None = None,
     ) -> None:
         self.stt_calls: list[dict[str, Any]] = []
         self.tts_calls: list[tuple[str, dict[str, Any]]] = []
+        self.voices_calls: int = 0
         self.stream_closed = False
 
         async def _convert(**kwargs: Any) -> Any:
@@ -76,8 +83,19 @@ class FakeElevenLabsClient:
             finally:
                 self.stream_closed = True
 
+        async def _get_all() -> Any:
+            self.voices_calls += 1
+            if voices_handler is None:
+                return SimpleNamespace(voices=[])
+            res = voices_handler()
+            if asyncio.iscoroutine(res):
+                return await res
+            return res
+
         self.speech_to_text = SimpleNamespace(convert=_convert)
         self.text_to_speech = SimpleNamespace(stream=_stream)
+        if voices_handler is not None:
+            self.voices = SimpleNamespace(get_all=_get_all)
 
 
 class CapturingGeminiClient:
@@ -860,5 +878,527 @@ async def test_voice_synthesize_empty_stream_and_chat_rate_limit(make_test_app) 
         rl_res = await api.post("/api/voice/synthesize", json={"text": "Hello again"}, headers=headers)
         assert rl_res.status_code == 429
         assert rl_res.json()["error"]["code"] == "rate_limit_exceeded"
+
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_voice_tts_settings_model_quirks_iso_normalization_and_url_cleaning(make_test_app) -> None:
+    """TTS forwards VoiceSettings speed/clarity, guards eleven_v3 latency param, normalizes ISO codes, and strips bare URLs."""
+    # Bare/parenthesized/autolinked URLs are stripped while snake_case identifiers survive
+    cleaned = prepare_text_for_speech(
+        "Read https://docs.example.com/guide?x=1 (https://api.example.com/v1) and <https://z.dev/ok> for my_helper_fn."
+    )
+    assert "https://" not in cleaned
+    assert "my_helper_fn" in cleaned
+
+    fake = FakeElevenLabsClient()
+    app, client = _make_voice_app(
+        make_test_app,
+        fake_elevenlabs=fake,
+        elevenlabs_tts_model="eleven_flash_v2_5",
+        elevenlabs_voice_id="Xb7hH8MSUJpSbSDYk0k2",
+    )
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        # 1. Default flash model -> optimize_streaming_latency=2, default VoiceSettings clarity & speed=1.0
+        r_flash = await api.post(
+            "/api/voice/synthesize",
+            json={"text": "Vanakkam!", "voice_language": "tamil"},
+            headers=headers,
+        )
+        assert r_flash.status_code == 200
+        voice_id_1, kw_flash = fake.tts_calls[0]
+        assert voice_id_1 == "Xb7hH8MSUJpSbSDYk0k2"
+        assert kw_flash["model_id"] == "eleven_flash_v2_5"
+        assert kw_flash["optimize_streaming_latency"] == 2
+        assert kw_flash["language_code"] == "ta"
+        vs_flash = kw_flash["voice_settings"]
+        assert vs_flash.speed == pytest.approx(1.0)
+        assert vs_flash.stability == pytest.approx(0.55)
+        assert vs_flash.similarity_boost == pytest.approx(0.80)
+        assert vs_flash.style == pytest.approx(0.10)
+        assert vs_flash.use_speaker_boost is True
+
+        # 2. turbo_v2_5 -> includes optimize_streaming_latency=2, BCP-47 "en-US" normalized to "en", custom speed=0.85
+        r_turbo = await api.post(
+            "/api/voice/synthesize",
+            json={
+                "text": "Testing turbo speed.",
+                "model_id": "eleven_turbo_v2_5",
+                "language_code": "en-US",
+                "speed": 0.85,
+                "stability": 0.7,
+                "similarity_boost": 0.9,
+                "style": 0.25,
+            },
+            headers=headers,
+        )
+        assert r_turbo.status_code == 200
+        _, kw_turbo = fake.tts_calls[1]
+        assert kw_turbo["optimize_streaming_latency"] == 2
+        assert kw_turbo["language_code"] == "en"
+        assert kw_turbo["voice_settings"].speed == pytest.approx(0.85)
+        assert kw_turbo["voice_settings"].stability == pytest.approx(0.7)
+        assert kw_turbo["voice_settings"].similarity_boost == pytest.approx(0.9)
+        assert kw_turbo["voice_settings"].style == pytest.approx(0.25)
+
+        # 3. eleven_v3 -> MUST NOT pass optimize_streaming_latency; ISO-639-3 "tam" -> "ta"
+        r_v3 = await api.post(
+            "/api/voice/synthesize",
+            json={
+                "text": "Testing v3 guard.",
+                "model_id": "eleven_v3",
+                "language_code": "tam",
+                "speed": 1.15,
+            },
+            headers=headers,
+        )
+        assert r_v3.status_code == 200
+        _, kw_v3 = fake.tts_calls[2]
+        assert "optimize_streaming_latency" not in kw_v3
+        assert kw_v3["language_code"] == "ta"
+        assert kw_v3["voice_settings"].speed == pytest.approx(1.15)
+
+        # 4. Tanglish & Auto omit language_code cleanly; hin normalizes to hi
+        r_tg = await api.post(
+            "/api/voice/synthesize",
+            json={"text": "Python loop easy ah solren.", "voice_language": "tanglish"},
+            headers=headers,
+        )
+        assert r_tg.status_code == 200
+        assert "language_code" not in fake.tts_calls[3][1]
+
+        r_auto = await api.post(
+            "/api/voice/synthesize",
+            json={"text": "Auto mixed phrase.", "voice_language": "auto"},
+            headers=headers,
+        )
+        assert r_auto.status_code == 200
+        assert "language_code" not in fake.tts_calls[4][1]
+
+        r_hi = await api.post(
+            "/api/voice/synthesize",
+            json={"text": "Namaste dosto.", "language_code": "hin"},
+            headers=headers,
+        )
+        assert r_hi.status_code == 200
+        assert fake.tts_calls[5][1]["language_code"] == "hi"
+
+        # 5. Speed bounds enforced at 422
+        assert (
+            await api.post("/api/voice/synthesize", json={"text": "Slow", "speed": 0.69}, headers=headers)
+        ).status_code == 422
+        assert (
+            await api.post("/api/voice/synthesize", json={"text": "Fast", "speed": 1.21}, headers=headers)
+        ).status_code == 422
+
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_voice_tts_multichunk_streaming_and_unicode_boundary_safety(make_test_app) -> None:
+    """Texts >5000 chars chunk cleanly on boundaries without slicing Tamil combining marks and stream sequentially."""
+    # Unit check: Tamil combining marks (Pulli / vowel signs) are never split mid-grapheme
+    tamil_word = "கற்றுக்கொடு" * 40  # 400 chars with combining marks
+    word_chunks = _chunk_speech_text(tamil_word, max_chars=210)
+    assert len(word_chunks) >= 2
+    for piece in word_chunks:
+        assert len(piece) <= 210
+        assert not piece[0].startswith(("\u0BBE", "\u0BBF", "\u0BC0", "\u0BC1", "\u0BC2", "\u0BC6", "\u0BC7", "\u0BC8", "\u0BCA", "\u0BCB", "\u0BCC", "\u0BCD"))
+
+    # Long >5000-char input splits into 3 chunks <=2500 chars and streams concatenated MP3
+    sentences = [
+        f"Sentence {idx}: FastAPI and Python async streaming deliver clear responses cleanly across multiple chunks."
+        for idx in range(1, 60)
+    ]
+    long_text = " ".join(sentences)
+    assert len(long_text) > 5200
+
+    chunk_audio = [
+        b"ID3\x04\x00\x00\x00\x00\x00\x10" + b"\x11" * 16,
+        b"\xff\xfb\x90\x00" + b"\x22" * 16,
+        b"\xff\xfb\x90\x00" + b"\x33" * 16,
+    ]
+    call_idx = 0
+
+    def multi_tts(_voice_id: str, _kwargs: dict[str, Any]):
+        nonlocal call_idx
+        payload = chunk_audio[call_idx]
+        call_idx += 1
+        return [payload]
+
+    fake = FakeElevenLabsClient(tts_handler=multi_tts)
+    app, client = _make_voice_app(make_test_app, fake_elevenlabs=fake, elevenlabs_tts_model="eleven_flash_v2_5")
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        res = await api.post("/api/voice/synthesize", json={"text": long_text}, headers=headers)
+        assert res.status_code == 200
+        assert res.content == b"".join(chunk_audio)
+        assert len(fake.tts_calls) == 3
+        for _, kw in fake.tts_calls:
+            assert len(kw["text"]) <= 2500
+        assert fake.stream_closed is True
+
+        # Pre-header error on chunk 1 of long text still returns JSON before 200 streaming headers
+        err_fake = FakeElevenLabsClient(
+            tts_handler=lambda _v, _kw: ApiError(
+                status_code=402,
+                body={"detail": {"status": "paid_plan_required", "message": "Library voice requires paid plan"}},
+            )
+        )
+        app.state.voice_client_factory = lambda _k, _t: err_fake
+        err_res = await api.post(
+            "/api/voice/synthesize",
+            json={"text": long_text, "voice_id": "21m00Tcm4TlvDq8ikWAM"},
+            headers=headers,
+        )
+        assert err_res.status_code == 402
+        assert err_res.headers["content-type"].startswith("application/json")
+        assert err_res.json()["error"]["code"] == "voice_quota_exhausted"
+
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_voice_preheader_422_list_detail_and_audio_too_short_mapping(make_test_app) -> None:
+    """ElevenLabs 422 list details redact secrets cleanly and audio_too_short maps to 400 invalid_audio_file."""
+    def list_422_tts(_voice_id: str, _kwargs: dict[str, Any]):
+        raise ApiError(
+            status_code=422,
+            body={
+                "detail": [
+                    {
+                        "loc": ["body", "voice_settings", "speed"],
+                        "msg": f"Input should be less than or equal to 1.2 ({TEST_ELEVENLABS_KEY})",
+                        "type": "less_than_equal",
+                    }
+                ]
+            },
+        )
+
+    def too_short_stt(_kwargs: dict[str, Any]):
+        raise ApiError(
+            status_code=400,
+            body={"detail": {"status": "audio_too_short", "message": "Audio is too short."}},
+        )
+
+    fake = FakeElevenLabsClient(stt_handler=too_short_stt, tts_handler=list_422_tts)
+    app, client = _make_voice_app(make_test_app, fake_elevenlabs=fake)
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        tts_res = await api.post("/api/voice/synthesize", json={"text": "Hello"}, headers=headers)
+        assert tts_res.status_code == 400
+        assert tts_res.json()["error"]["code"] == "voice_invalid_request"
+        assert "speed:" in tts_res.json()["error"]["message"]
+        assert TEST_ELEVENLABS_KEY not in tts_res.text
+
+        stt_res = await api.post(
+            "/api/voice/transcribe",
+            files={"file": ("tiny.wav", VALID_WAV_BYTES, "audio/wav")},
+            headers=headers,
+        )
+        assert stt_res.status_code == 400
+        assert stt_res.json()["error"]["code"] == "invalid_audio_file"
+        assert "too short" in stt_res.json()["error"]["message"].lower()
+
+        # ElevenLabs returns HTTP 401 with status/code='quota_exceeded' when free-tier credits run out
+        def quota_401_tts(_voice_id: str, _kwargs: dict[str, Any]):
+            raise ApiError(
+                status_code=401,
+                body={
+                    "detail": {
+                        "type": "invalid_request",
+                        "code": "quota_exceeded",
+                        "status": "quota_exceeded",
+                        "message": "This request exceeds your quota of 10000. You have 5 credits remaining.",
+                    }
+                },
+            )
+
+        app.state.voice_client_factory = lambda _k, _t: FakeElevenLabsClient(tts_handler=quota_401_tts)
+        q401_res = await api.post("/api/voice/synthesize", json={"text": "Hello"}, headers=headers)
+        assert q401_res.status_code == 429
+        assert q401_res.json()["error"]["code"] == "voice_quota_exhausted"
+        assert "quota" in q401_res.json()["error"]["message"].lower()
+
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_voice_catalog_fallback_and_preview_endpoint(make_test_app) -> None:
+    """GET /api/voice/voices survives 401 missing_permissions and POST /api/voice/preview caches & respects params."""
+    def denied_voices_get_all():
+        raise ApiError(
+            status_code=401,
+            body={"detail": {"status": "missing_permissions", "message": "Missing voices_read permission"}},
+        )
+
+    preview_audio = b"ID3\x04\x00\x00\x00\x00\x00\x10" + b"\x44" * 40
+    fake = FakeElevenLabsClient(
+        tts_handler=lambda _v, _kw: [preview_audio],
+        voices_handler=denied_voices_get_all,
+    )
+    app, client = _make_voice_app(
+        make_test_app,
+        fake_elevenlabs=fake,
+        elevenlabs_tts_model="eleven_flash_v2_5",
+        elevenlabs_voice_id="Xb7hH8MSUJpSbSDYk0k2",
+        rate_limit_chat_per_minute=10,
+    )
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        # Auth & feature flag checks on catalog and preview
+        assert (await api.get("/api/voice/voices")).status_code == 401
+        assert (await api.post("/api/voice/preview", json={"voice_language": "auto"})).status_code == 401
+
+        cat_res = await api.get("/api/voice/voices", headers=headers)
+        assert cat_res.status_code == 200
+        cat = cat_res.json()
+        assert fake.voices_calls == 1
+        assert cat["source"] == "curated"
+        assert cat["default_voice_id"] == "Xb7hH8MSUJpSbSDYk0k2"
+        assert len(cat["voices"]) == 12
+        assert any(v["id"] == "onwK4e9ZLuTAKqWW03F9" and v["name"] == "Daniel" for v in cat["voices"])
+
+        # Preview synthesizes Tamil sample at speed=0.90
+        p1 = await api.post(
+            "/api/voice/preview",
+            json={"voice_id": "SAz9YHcvj6GT2YYXdXww", "voice_language": "tamil", "speed": 0.9},
+            headers=headers,
+        )
+        assert p1.status_code == 200
+        assert p1.content == preview_audio
+        assert len(fake.tts_calls) == 1
+        assert fake.tts_calls[0][0] == "SAz9YHcvj6GT2YYXdXww"
+        assert fake.tts_calls[0][1]["language_code"] == "ta"
+        assert fake.tts_calls[0][1]["voice_settings"].speed == pytest.approx(0.9)
+        assert "வணக்கம்" in fake.tts_calls[0][1]["text"]
+
+        # Repeat identical preview -> served from VoiceAudioCache (no second ElevenLabs call)
+        p2 = await api.post(
+            "/api/voice/preview",
+            json={"voice_id": "SAz9YHcvj6GT2YYXdXww", "voice_language": "tamil", "speed": 0.9},
+            headers=headers,
+        )
+        assert p2.status_code == 200
+        assert p2.content == preview_audio
+        assert len(fake.tts_calls) == 1
+
+        # Changing speed or voice_language invalidates preview cache key
+        p3 = await api.post(
+            "/api/voice/preview",
+            json={"voice_id": "SAz9YHcvj6GT2YYXdXww", "voice_language": "tamil", "speed": 1.1},
+            headers=headers,
+        )
+        assert p3.status_code == 200
+        assert len(fake.tts_calls) == 2
+
+        # Out-of-bounds preview speed -> 422
+        assert (
+            await api.post("/api/voice/preview", json={"speed": 1.3}, headers=headers)
+        ).status_code == 422
+
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_voice_audio_cache_user_isolation_param_invalidation_and_size_cap(make_test_app) -> None:
+    """VoiceAudioCache isolates users strictly, invalidates on param changes, and skips >512KB entries."""
+    # Unit test TTL & LRU eviction directly
+    small_cache = VoiceAudioCache(ttl_seconds=60.0, max_entries=2, max_entry_bytes=2048)
+    small_cache.put(("k1",), b"a" * 10)
+    small_cache.put(("k2",), b"b" * 10)
+    assert small_cache.get(("k1",)) == b"a" * 10  # touches k1 -> k2 becomes LRU
+    small_cache.put(("k3",), b"c" * 10)
+    assert small_cache.get(("k2",)) is None
+    assert small_cache.get(("k1",)) == b"a" * 10
+    small_cache.put(("too_big",), b"x" * 4096)
+    assert small_cache.get(("too_big",)) is None
+
+    call_counter = 0
+
+    def counted_tts(_voice_id: str, _kwargs: dict[str, Any]):
+        nonlocal call_counter
+        call_counter += 1
+        return [b"ID3\x04\x00\x00\x00\x00\x00\x10" + bytes([call_counter]) * 32]
+
+    fake = FakeElevenLabsClient(tts_handler=counted_tts)
+    app, client = _make_voice_app(
+        make_test_app,
+        fake_elevenlabs=fake,
+        elevenlabs_tts_model="eleven_flash_v2_5",
+        elevenlabs_voice_id="Xb7hH8MSUJpSbSDYk0k2",
+    )
+    headers_a = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+    headers_b = {"Authorization": f"Bearer {make_jwt(USER_B_ID)}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        payload = {"text": "Confidential user summary.", "voice_language": "english", "speed": 1.0}
+
+        # User A first call -> upstream TTS #1
+        a1 = await api.post("/api/voice/synthesize", json=payload, headers=headers_a)
+        assert a1.status_code == 200
+        assert call_counter == 1
+
+        # User A repeat -> cache hit (no upstream call)
+        a2 = await api.post("/api/voice/synthesize", json=payload, headers=headers_a)
+        assert a2.status_code == 200
+        assert a2.content == a1.content
+        assert call_counter == 1
+
+        # User B identical payload -> MUST NOT hit User A's cache (upstream TTS #2)
+        b1 = await api.post("/api/voice/synthesize", json=payload, headers=headers_b)
+        assert b1.status_code == 200
+        assert b1.content != a1.content
+        assert call_counter == 2
+
+        # Parameter change (speed=0.85, voice_id, voice_language) invalidates cache for User A
+        a_speed = await api.post(
+            "/api/voice/synthesize",
+            json={"text": "Confidential user summary.", "voice_language": "english", "speed": 0.85},
+            headers=headers_a,
+        )
+        assert a_speed.status_code == 200
+        assert call_counter == 3
+
+        a_voice = await api.post(
+            "/api/voice/synthesize",
+            json={
+                "text": "Confidential user summary.",
+                "voice_id": "SAz9YHcvj6GT2YYXdXww",
+                "voice_language": "english",
+                "speed": 1.0,
+            },
+            headers=headers_a,
+        )
+        assert a_voice.status_code == 200
+        assert call_counter == 4
+
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_voice_stt_noise_filtering_tag_audio_events_classification_and_form_fields(make_test_app) -> None:
+    """STT disables tag_audio_events, filters noise/silence, classifies styles, and honors auto_detect/voice_language."""
+    stt_responses = [
+        SimpleNamespace(text="", language_code="en", language_probability=0.0, audio_duration_secs=1.2),
+        SimpleNamespace(text="(background noise)", language_code="eng", language_probability=0.31, audio_duration_secs=1.0),
+        SimpleNamespace(text="[silence] [static] ...", language_code="eng", language_probability=0.12, audio_duration_secs=0.9),
+        SimpleNamespace(text="[pause] Vanakkam! Epdi irukka?", language_code="tam", language_probability=0.82, audio_duration_secs=2.0),
+        SimpleNamespace(text="Back end la fast API solu", language_code="eng", language_probability=0.36, audio_duration_secs=2.1),
+        SimpleNamespace(text="இந்த React component ரொம்ப நேரம் rerender ஆகுது", language_code="tam", language_probability=0.99, audio_duration_secs=2.5),
+        SimpleNamespace(text="Explain REST API pagination.", language_code="eng", language_probability=0.99, audio_duration_secs=1.8),
+        SimpleNamespace(text="வணக்கம், நலமா?", language_code="tam", language_probability=0.98, audio_duration_secs=1.5),
+    ]
+    idx = 0
+
+    def stt_handler(_kwargs: dict[str, Any]):
+        nonlocal idx
+        item = stt_responses[idx]
+        idx += 1
+        return item
+
+    fake = FakeElevenLabsClient(stt_handler=stt_handler)
+    app, client = _make_voice_app(make_test_app, fake_elevenlabs=fake, rate_limit_upload_per_minute=20)
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        # 1-3: Pure silence / bracketed noise artifacts -> speech_detected=False
+        for i in range(3):
+            res = await api.post(
+                "/api/voice/transcribe",
+                files={"file": (f"noise_{i}.wav", VALID_WAV_BYTES, "audio/wav")},
+                headers=headers,
+            )
+            assert res.status_code == 200
+            body = res.json()
+            assert body["text"] == ""
+            assert body["speech_detected"] is False
+            assert body["detected_style"] is None
+            assert body["detected_languages"] == []
+
+        # 4: Mixed event tag + Tanglish -> tag stripped, speech_detected=True, detected_style='tanglish'
+        r4 = (
+            await api.post(
+                "/api/voice/transcribe",
+                data={"auto_detect": "true", "voice_language": "tamil"},
+                files={"file": ("tag_mix.wav", VALID_WAV_BYTES, "audio/wav")},
+                headers=headers,
+            )
+        ).json()
+        assert r4["text"] == "Vanakkam! Epdi irukka?"
+        assert r4["speech_detected"] is True
+        assert r4["detected_style"] == "tanglish"
+        assert "Tamil" in r4["detected_languages"]
+        # auto_detect=True omits upstream language_code even when voice_language="tamil"
+        assert "language_code" not in fake.stt_calls[3]
+
+        # 5: Low-confidence Latin STT Tanglish -> classified as 'tanglish'
+        r5 = (
+            await api.post(
+                "/api/voice/transcribe",
+                files={"file": ("lat_tg.wav", VALID_WAV_BYTES, "audio/wav")},
+                headers=headers,
+            )
+        ).json()
+        assert r5["detected_style"] == "tanglish"
+        assert "Tamil" in r5["detected_languages"]
+
+        # 6: Tamil script + English -> 'tamil_english' with Tamil & English; auto_detect=false + voice_language=tanglish omits language_code
+        r6 = (
+            await api.post(
+                "/api/voice/transcribe",
+                data={"auto_detect": "false", "voice_language": "tanglish"},
+                files={"file": ("mix_script.wav", VALID_WAV_BYTES, "audio/wav")},
+                headers=headers,
+            )
+        ).json()
+        assert r6["detected_style"] == "tamil_english"
+        assert set(r6["detected_languages"]) >= {"Tamil", "English"}
+        assert "language_code" not in fake.stt_calls[5]
+
+        # 7: auto_detect=false + voice_language=english -> forwards language_code='en'
+        r7 = (
+            await api.post(
+                "/api/voice/transcribe",
+                data={"auto_detect": "false", "voice_language": "english"},
+                files={"file": ("en.wav", VALID_WAV_BYTES, "audio/wav")},
+                headers=headers,
+            )
+        ).json()
+        assert r7["detected_style"] == "english"
+        assert "English" in r7["detected_languages"]
+        assert fake.stt_calls[6]["language_code"] == "en"
+
+        # 8: auto_detect=false + voice_language=tamil -> forwards language_code='ta'
+        r8 = (
+            await api.post(
+                "/api/voice/transcribe",
+                data={"auto_detect": "false", "voice_language": "tamil"},
+                files={"file": ("ta.wav", VALID_WAV_BYTES, "audio/wav")},
+                headers=headers,
+            )
+        ).json()
+        assert r8["detected_style"] == "tamil_script"
+        assert "Tamil" in r8["detected_languages"]
+        assert fake.stt_calls[7]["language_code"] == "ta"
+
+        # Verify tag_audio_events=False was sent on every STT call
+        assert all(call.get("tag_audio_events") is False for call in fake.stt_calls)
+
+        # Invalid voice_language Form field rejected cleanly
+        bad_vl = await api.post(
+            "/api/voice/transcribe",
+            data={"voice_language": "klingon"},
+            files={"file": ("bad.wav", VALID_WAV_BYTES, "audio/wav")},
+            headers=headers,
+        )
+        assert bad_vl.status_code == 400
+        assert bad_vl.json()["error"]["code"] == "validation_error"
 
     await client.aclose()

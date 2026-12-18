@@ -98,6 +98,7 @@ class Settings(BaseSettings):
     llm_max_retries: int = Field(default=3, ge=0, le=10)
     llm_retry_base_delay_seconds: float = Field(default=1.0, ge=0.0, le=30.0)
     llm_context_window_messages: int = Field(default=20, ge=2, le=100)
+    llm_gemini_thinking_level: str = "minimal"
     llm_default_system_prompt: str = (
         "You are Z Chatbot, a helpful, accurate, and honest AI assistant with universal multilingual and code-switching fluency. "
         "Understand and naturally match any language, script, transliteration, regional slang, or mixed-language style (such as Tanglish, Hinglish, Spanglish, or Taglish) while keeping technical terms intact. "
@@ -139,8 +140,14 @@ class Settings(BaseSettings):
     # ElevenLabs Voice (STT / TTS)
     elevenlabs_api_key: SecretStr = SecretStr("")
     elevenlabs_stt_model: str = "scribe_v2"
-    elevenlabs_tts_model: str = "eleven_multilingual_v2"
-    elevenlabs_voice_id: str = "EXAVITQu4vr4xnSDxMaL"
+    elevenlabs_tts_model: str = "eleven_flash_v2_5"
+    elevenlabs_voice_id: str = "Xb7hH8MSUJpSbSDYk0k2"
+    elevenlabs_voice_speed_default: float = Field(default=1.0, ge=0.7, le=1.2)
+    elevenlabs_voice_stability: float = Field(default=0.55, ge=0.0, le=1.0)
+    elevenlabs_voice_similarity: float = Field(default=0.80, ge=0.0, le=1.0)
+    elevenlabs_voice_style: float = Field(default=0.10, ge=0.0, le=1.0)
+    voice_cache_ttl_seconds: int = Field(default=900, ge=0, le=86400)
+    voice_cache_max_entries: int = Field(default=64, ge=0, le=1000)
     voice_max_audio_mb: int = Field(default=10, ge=1, le=25)
     voice_timeout_seconds: float = Field(default=45.0, gt=5.0, le=180.0)
 

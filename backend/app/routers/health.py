@@ -10,6 +10,12 @@ from app.schemas.models import (
     PublicConfigResponse,
     PublicProviderInfo,
 )
+from app.schemas.voice import (
+    CURATED_PREMADE_VOICES,
+    DEFAULT_CURATED_VOICE_ID,
+    SUPPORTED_VOICE_LANGUAGES,
+    VoiceOption,
+)
 
 router = APIRouter(prefix="/api", tags=["system"])
 
@@ -27,6 +33,10 @@ async def get_public_config(settings: Settings = Depends(get_settings)) -> Publi
         PublicProviderInfo(id=p.id, label=p.label, models=p.models)
         for p in settings.get_providers().values()
     ]
+    default_voice_id = (
+        (settings.elevenlabs_voice_id or DEFAULT_CURATED_VOICE_ID).strip()
+        or DEFAULT_CURATED_VOICE_ID
+    )
     return PublicConfigResponse(
         app_name=settings.app_name,
         default_provider=settings.llm_provider.strip().lower(),
@@ -40,4 +50,9 @@ async def get_public_config(settings: Settings = Depends(get_settings)) -> Publi
         default_image_model=settings.image_model,
         image_models=settings.image_models_list,
         image_aspect_ratios=list(SUPPORTED_ASPECT_RATIOS),
+        default_voice_id=default_voice_id,
+        default_voice_language="auto",
+        default_voice_speed=settings.elevenlabs_voice_speed_default,
+        voice_languages=list(SUPPORTED_VOICE_LANGUAGES),
+        voice_options=[VoiceOption(**voice) for voice in CURATED_PREMADE_VOICES],
     )

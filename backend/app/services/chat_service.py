@@ -12,6 +12,7 @@ from app.config import ResolvedProvider, Settings
 from app.db.supabase_client import SupabaseUserDB
 from app.middleware.errors import AppError
 from app.schemas.models import ChatStreamRequest, UserModelSettings
+from app.schemas.voice import DEFAULT_CURATED_VOICE_ID, SUPPORTED_VOICE_LANGUAGES
 from app.services.image_service import GeminiImageService, is_image_generation_request
 from app.services.image_storage_service import ImageStorageService
 from app.services.llm_service import (
@@ -21,7 +22,11 @@ from app.services.llm_service import (
     is_contextual_followup,
     should_use_google_search,
 )
-from app.services.multilingual_service import analyze_multilingual_turn
+from app.services.multilingual_service import (
+    analyze_multilingual_turn,
+    build_voice_style_guidance,
+    classify_voice_transcript,
+)
 from app.services.web_search_service import TavilySearchService, build_contextual_search_query
 
 
@@ -78,6 +83,58 @@ class ActiveStreamRegistry:
 
 
 active_streams = ActiveStreamRegistry()
+
+
+@dataclass(frozen=True)
+class EffectiveVoiceConfig:
+    """Resolved user voice preferences merged with backend defaults."""
+
+    voice_enabled: bool
+    voice_id: str
+    voice_language: str
+    voice_speed: float
+    voice_auto_detect: bool
+
+
+def resolve_effective_voice_config(
+    *,
+    settings: Settings,
+    profile: dict[str, Any],
+    request_voice_language: str | None = None,
+) -> EffectiveVoiceConfig:
+    """Merge backend voice defaults, user profile settings, and optional request language."""
+    profile_settings = profile.get("settings") if isinstance(profile.get("settings"), dict) else {}
+
+    raw_enabled = profile_settings.get("voice_enabled")
+    voice_enabled = True if raw_enabled is None else bool(raw_enabled)
+
+    default_voice = (settings.elevenlabs_voice_id or DEFAULT_CURATED_VOICE_ID).strip() or DEFAULT_CURATED_VOICE_ID
+    raw_voice_id = profile_settings.get("voice_id")
+    voice_id = raw_voice_id.strip() if isinstance(raw_voice_id, str) and raw_voice_id.strip() else default_voice
+
+    raw_lang = request_voice_language or profile_settings.get("voice_language") or "auto"
+    normalized_lang = str(raw_lang).strip().lower()
+    voice_language = normalized_lang if normalized_lang in SUPPORTED_VOICE_LANGUAGES else "auto"
+
+    raw_speed = profile_settings.get("voice_speed")
+    if raw_speed is None:
+        raw_speed = settings.elevenlabs_voice_speed_default
+    try:
+        parsed_speed = float(raw_speed)
+    except (TypeError, ValueError):
+        parsed_speed = float(settings.elevenlabs_voice_speed_default)
+    voice_speed = round(max(0.7, min(1.2, parsed_speed)), 2)
+
+    raw_auto = profile_settings.get("voice_auto_detect")
+    voice_auto_detect = True if raw_auto is None else bool(raw_auto)
+
+    return EffectiveVoiceConfig(
+        voice_enabled=voice_enabled,
+        voice_id=voice_id,
+        voice_language=voice_language,
+        voice_speed=voice_speed,
+        voice_auto_detect=voice_auto_detect,
+    )
 
 
 def resolve_effective_model_config(
@@ -161,14 +218,7 @@ class ChatService:
         if not req.regenerate and (not req.content or not req.content.strip()):
             raise AppError(status_code=422, code="empty_message", message="Message content cannot be empty.")
 
-        profile = await self.db.get_or_create_profile(user)
-        provider, model, temperature, max_tokens, system_prompt = resolve_effective_model_config(
-            settings=self.settings,
-            profile=profile,
-            overrides=req.model_overrides,
-        )
-
-        # Create or fetch conversation
+        # Fetch profile + conversation + messages in parallel so WAN round-trips overlap cleanly.
         if req.conversation_id is None:
             if req.regenerate:
                 raise AppError(
@@ -177,12 +227,25 @@ class ChatService:
                     message="Cannot regenerate without an existing conversation.",
                 )
             initial_title = derive_conversation_title(req.content or "New Chat")
-            conversation = await self.db.create_conversation(user, title=initial_title)
+            profile, conversation = await asyncio.gather(
+                self.db.get_or_create_profile(user),
+                self.db.create_conversation(user, title=initial_title),
+            )
+            conversation_id = str(conversation["id"])
+            existing_messages: list[dict[str, Any]] = []
         else:
-            conversation = await self.db.get_conversation(user, str(req.conversation_id))
+            conversation_id = str(req.conversation_id)
+            profile, conversation, existing_messages = await asyncio.gather(
+                self.db.get_or_create_profile(user),
+                self.db.get_conversation(user, conversation_id),
+                self.db.list_messages(user, conversation_id, limit=200),
+            )
 
-        conversation_id = str(conversation["id"])
-        existing_messages = await self.db.list_messages(user, conversation_id, limit=200)
+        provider, model, temperature, max_tokens, system_prompt = resolve_effective_model_config(
+            settings=self.settings,
+            profile=profile,
+            overrides=req.model_overrides,
+        )
         user_message: dict[str, Any] | None = None
 
         if req.regenerate:
@@ -299,16 +362,57 @@ class ChatService:
                 idx += 1
             filtered_history = kept
 
+        voice_cfg = resolve_effective_voice_config(
+            settings=self.settings,
+            profile=profile,
+            request_voice_language=req.voice_language,
+        )
         lang_profile = analyze_multilingual_turn(latest_user_prompt, filtered_history)
+
+        voice_detected_style = lang_profile.style_label
+        if (
+            req.voice_mode
+            and voice_cfg.voice_auto_detect
+            and not lang_profile.preferred_response_language
+            and (req.stt_language_code is not None or req.stt_language_probability is not None)
+        ):
+            voice_detected_style, _ = classify_voice_transcript(
+                latest_user_prompt,
+                stt_language_code=req.stt_language_code,
+                stt_probability=req.stt_language_probability,
+            )
+
         is_custom_system_override = system_prompt != self.settings.llm_default_system_prompt
         if (
             provider.id == "gemini"
             or not is_custom_system_override
             or lang_profile.style_label != "english"
+            or voice_detected_style != "english"
             or lang_profile.switched_language
             or bool(lang_profile.preferred_response_language)
         ):
             effective_system_prompt = f"{effective_system_prompt}{lang_profile.to_system_guidance()}"
+
+        if req.voice_mode:
+            if lang_profile.preferred_response_language:
+                target_voice_style = lang_profile.preferred_response_language.lower()
+                explicit_override = True
+            elif voice_cfg.voice_language != "auto":
+                target_voice_style = voice_cfg.voice_language
+                explicit_override = True
+            elif voice_cfg.voice_auto_detect:
+                target_voice_style = voice_detected_style
+                explicit_override = False
+            else:
+                target_voice_style = (
+                    lang_profile.style_label if lang_profile.style_label != "english" else "english"
+                )
+                explicit_override = False
+
+            effective_system_prompt = (
+                f"{effective_system_prompt}"
+                f"{build_voice_style_guidance(target_voice_style, explicit_override=explicit_override)}"
+            )
 
         llm_messages: list[dict[str, str]] = [{"role": "system", "content": effective_system_prompt}]
         for m in filtered_history:
@@ -393,12 +497,29 @@ class ChatService:
         )
 
         last_flush_len = 0
+        flush_task: asyncio.Task[None] | None = None
         llm_messages = [dict(m) for m in prepared["llm_messages"]]
         enable_web_search = bool(prepared.get("enable_web_search", False))
         use_tavily = bool(prepared.get("use_tavily", False))
         prior_used_search = bool(prepared.get("prior_used_search", False))
         latest_user_prompt = str(prepared.get("latest_user_prompt") or "")
         tavily_meta: dict[str, Any] | None = None
+
+        async def _flush_partial(snapshot: str) -> None:
+            try:
+                await self.db.update_message(user, message_id, {"content": snapshot})
+            except Exception:
+                pass
+
+        async def _cancel_pending_flush() -> None:
+            nonlocal flush_task
+            if flush_task is not None and not flush_task.done():
+                flush_task.cancel()
+                try:
+                    await flush_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+            flush_task = None
 
         try:
             if prepared.get("is_image_generation") and self.image_service is not None and self.image_storage is not None:
@@ -617,12 +738,15 @@ class ChatService:
                     entry.content += event.text
                     yield _sse_event("delta", {"message_id": message_id, "text": event.text})
 
-                    # Periodically flush partial text in case of sudden server interruption
-                    if len(entry.content) - last_flush_len >= 250:
-                        await self.db.update_message(user, message_id, {"content": entry.content})
+                    # Checkpoint partial text asynchronously without blocking SSE token delivery
+                    if len(entry.content) - last_flush_len >= 600 and (
+                        flush_task is None or flush_task.done()
+                    ):
+                        flush_task = asyncio.create_task(_flush_partial(entry.content))
                         last_flush_len = len(entry.content)
 
                 elif event.type == "done":
+                    await _cancel_pending_flush()
                     final_status = "stopped" if (entry.stop_event.is_set() or event.finish_reason == "stopped") else "completed"
                     entry.status = final_status
                     entry.finalized = True
@@ -655,6 +779,7 @@ class ChatService:
                     return
 
         except AppError as exc:
+            await _cancel_pending_flush()
             entry.status = "error"
             entry.finalized = True
             err_meta: dict[str, Any] = {"error_code": exc.code, "error_message": exc.message}
@@ -679,12 +804,14 @@ class ChatService:
                 },
             )
         except asyncio.CancelledError:
+            await asyncio.shield(_cancel_pending_flush())
             entry.status = "stopped"
             entry.finalized = True
             meta = {"web_search": entry.web_search_meta} if entry.web_search_meta is not None else None
             await asyncio.shield(self._safe_finalize(user, message_id, entry.content, "stopped", meta))
             raise
         except Exception:
+            await _cancel_pending_flush()
             entry.status = "error"
             entry.finalized = True
             err_meta: dict[str, Any] = {
@@ -712,6 +839,7 @@ class ChatService:
                 },
             )
         finally:
+            await asyncio.shield(_cancel_pending_flush())
             if not entry.finalized:
                 final_status = "stopped" if entry.stop_event.is_set() else "completed"
                 entry.finalized = True

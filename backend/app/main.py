@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.auth.dependencies import _jwks_cache
 from app.config import Settings, get_settings
 from app.middleware.errors import register_exception_handlers
 from app.routers import auth, chat, conversations, health, images, settings as settings_router, voice
+from app.services.llm_service import _default_genai_client_factory
 
 logging.basicConfig(
     level=logging.INFO,
@@ -18,6 +22,27 @@ logging.basicConfig(
 # Prevent httpx from logging full URLs/headers at INFO level.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
+async def _prewarm_backend(cfg: Settings, client: httpx.AsyncClient, loop: asyncio.AbstractEventLoop) -> None:
+    """Warm JWKS keys and default Gemini client asynchronously right after server boot."""
+    tasks: list[object] = []
+    if cfg.supabase_url:
+        tasks.append(_jwks_cache.get_signing_key(cfg.supabase_url, None, client))
+
+    gemini = cfg.get_providers().get("gemini")
+    if gemini and gemini.api_key:
+        tasks.append(
+            asyncio.to_thread(
+                _default_genai_client_factory,
+                gemini.api_key,
+                int(cfg.llm_timeout_seconds * 1000),
+                _loop=loop,
+            )
+        )
+
+    if tasks:
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def create_app(
@@ -33,9 +58,24 @@ def create_app(
             app.state.http_client = http_client
             yield
         else:
-            async with httpx.AsyncClient() as client:
+            async with httpx.AsyncClient(
+                limits=httpx.Limits(
+                    max_connections=100,
+                    max_keepalive_connections=30,
+                    keepalive_expiry=60.0,
+                ),
+                timeout=httpx.Timeout(30.0, connect=6.0),
+            ) as client:
                 app.state.http_client = client
-                yield
+                warm_task: asyncio.Task[None] | None = None
+                if cfg.app_env != "test" and not os.getenv("PYTEST_CURRENT_TEST"):
+                    loop = asyncio.get_running_loop()
+                    warm_task = asyncio.create_task(_prewarm_backend(cfg, client, loop))
+                try:
+                    yield
+                finally:
+                    if warm_task is not None and not warm_task.done():
+                        warm_task.cancel()
 
     app = FastAPI(
         title=cfg.app_name,

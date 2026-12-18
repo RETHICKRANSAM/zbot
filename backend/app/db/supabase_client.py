@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import copy
 import logging
+import time
+from collections import OrderedDict
 from typing import Any
 
 import httpx
@@ -10,6 +13,44 @@ from app.config import Settings
 from app.middleware.errors import AppError
 
 logger = logging.getLogger("zchatbot.db")
+
+_PROFILE_CACHE_TTL_SECONDS = 60.0
+_PROFILE_CACHE_MAX_ENTRIES = 256
+_PROFILE_CACHE: OrderedDict[tuple[int, str], tuple[float, dict[str, Any]]] = OrderedDict()
+
+
+def _profile_needs_oauth_sync(existing: dict[str, Any], user: AuthenticatedUser) -> bool:
+    if user.email and existing.get("email") != user.email:
+        return True
+    email_prefix = user.email.split("@")[0] if user.email else None
+    if user.full_name and (not existing.get("display_name") or existing.get("display_name") == email_prefix):
+        return True
+    if user.avatar_url and not existing.get("avatar_url"):
+        return True
+    return False
+
+
+def _get_cached_profile(http_client: httpx.AsyncClient, user: AuthenticatedUser) -> dict[str, Any] | None:
+    key = (id(http_client), user.id)
+    entry = _PROFILE_CACHE.get(key)
+    if entry is None:
+        return None
+    expires_at, row = entry
+    if time.monotonic() >= expires_at:
+        _PROFILE_CACHE.pop(key, None)
+        return None
+    if _profile_needs_oauth_sync(row, user):
+        return None
+    _PROFILE_CACHE.move_to_end(key)
+    return copy.deepcopy(row)
+
+
+def _put_cached_profile(http_client: httpx.AsyncClient, user_id: str, row: dict[str, Any]) -> None:
+    key = (id(http_client), user_id)
+    _PROFILE_CACHE[key] = (time.monotonic() + _PROFILE_CACHE_TTL_SECONDS, copy.deepcopy(row))
+    _PROFILE_CACHE.move_to_end(key)
+    while len(_PROFILE_CACHE) > _PROFILE_CACHE_MAX_ENTRIES:
+        _PROFILE_CACHE.popitem(last=False)
 
 
 class SupabaseUserDB:
@@ -88,6 +129,10 @@ class SupabaseUserDB:
     # Profiles & Settings
     # ------------------------------------------------------------------
     async def get_or_create_profile(self, user: AuthenticatedUser) -> dict[str, Any]:
+        cached = _get_cached_profile(self.http_client, user)
+        if cached is not None:
+            return cached
+
         rows = await self._request(
             "GET",
             "profiles",
@@ -114,7 +159,9 @@ class SupabaseUserDB:
                     prefer="return=representation",
                 )
                 if patched:
+                    _put_cached_profile(self.http_client, user.id, patched[0])
                     return patched[0]
+            _put_cached_profile(self.http_client, user.id, existing)
             return existing
 
         default_name = user.full_name or (user.email.split("@")[0] if user.email else "User")
@@ -133,7 +180,7 @@ class SupabaseUserDB:
             },
             prefer="resolution=merge-duplicates,return=representation",
         )
-        return (
+        result = (
             created[0]
             if created
             else {
@@ -145,6 +192,8 @@ class SupabaseUserDB:
                 "settings": {},
             }
         )
+        _put_cached_profile(self.http_client, user.id, result)
+        return result
 
     async def update_profile(self, user: AuthenticatedUser, updates: dict[str, Any]) -> dict[str, Any]:
         await self.get_or_create_profile(user)
@@ -158,6 +207,7 @@ class SupabaseUserDB:
         )
         if not rows:
             raise AppError(status_code=404, code="not_found", message="Profile not found.")
+        _put_cached_profile(self.http_client, user.id, rows[0])
         return rows[0]
 
     # ------------------------------------------------------------------

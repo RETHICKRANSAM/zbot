@@ -223,6 +223,8 @@ describe('SettingsModal & AuthScreen', () => {
       />
     );
 
+    expect(screen.queryByRole('heading', { name: /voice & speech/i })).toBeNull();
+
     fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'openrouter' } });
     fireEvent.change(screen.getByLabelText('Theme'), { target: { value: 'dark' } });
     fireEvent.click(screen.getByRole('button', { name: /save settings/i }));
@@ -236,6 +238,7 @@ describe('SettingsModal & AuthScreen', () => {
         })
       );
     });
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty('voice_enabled');
   });
 
   it('switches between Sign In and Create Account tabs in AuthScreen', () => {

@@ -1,4 +1,5 @@
 import type {
+  ChatStreamRequest,
   Conversation,
   ConversationDetail,
   ImageAspectRatio,
@@ -9,6 +10,9 @@ import type {
   StreamCallbacks,
   UpdateSettingsPayload,
   UserSettings,
+  VoiceCatalogResponse,
+  VoiceLanguagePreference,
+  VoicePreviewPayload,
   VoiceSynthesizePayload,
   VoiceTranscribeResponse,
 } from '../types/api';
@@ -38,11 +42,25 @@ async function parseError(res: Response): Promise<ApiError> {
     if (typeof data?.detail === 'string') {
       return new ApiError(res.status, `http_${res.status}`, data.detail);
     }
+    if (Array.isArray(data?.detail) && data.detail.length > 0) {
+      const firstMsg = data.detail
+        .map((item: unknown) =>
+          item && typeof item === 'object' && 'msg' in item ? String((item as { msg?: unknown }).msg || '') : ''
+        )
+        .filter(Boolean)
+        .join('; ');
+      if (firstMsg) {
+        return new ApiError(res.status, `http_${res.status}`, firstMsg);
+      }
+    }
   } catch {
     // ignore json parse errors
   }
   return new ApiError(res.status, `http_${res.status}`, `Request failed with status ${res.status}`);
 }
+
+const IS_REMOTE_HTTPS_BACKEND = API_BASE.startsWith('https://');
+const TRANSIENT_WAKE_STATUSES = new Set([502, 503, 504]);
 
 async function requestJson<T>(
   path: string,
@@ -57,7 +75,26 @@ async function requestJson<T>(
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_BASE}${path}`, { ...rest, headers });
+  const method = (rest.method || 'GET').toUpperCase();
+  const maxAttempts = IS_REMOTE_HTTPS_BACKEND && method === 'GET' ? 3 : 1;
+
+  let res!: Response;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      res = await fetch(`${API_BASE}${path}`, { ...rest, headers });
+      if (attempt < maxAttempts && TRANSIENT_WAKE_STATUSES.has(res.status)) {
+        await new Promise((resolve) => setTimeout(resolve, 1200 * attempt));
+        continue;
+      }
+      break;
+    } catch (err) {
+      if (attempt >= maxAttempts || rest.signal?.aborted) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1200 * attempt));
+    }
+  }
+
   if (!res.ok) {
     throw await parseError(res);
   }
@@ -141,13 +178,7 @@ export async function stopChatStream(
 
 export async function streamChat(
   token: string,
-  payload: {
-    conversation_id?: string | null;
-    content?: string;
-    regenerate?: boolean;
-    target_message_id?: string;
-    web_search?: boolean;
-  },
+  payload: ChatStreamRequest,
   callbacks: StreamCallbacks,
   signal: AbortSignal
 ): Promise<void> {
@@ -307,6 +338,13 @@ export async function downloadProtectedImage(token: string, image: ImageRecord):
   URL.revokeObjectURL(url);
 }
 
+export async function fetchVoiceCatalog(
+  token: string,
+  signal?: AbortSignal
+): Promise<VoiceCatalogResponse> {
+  return requestJson<VoiceCatalogResponse>('/api/voice/voices', { token, signal });
+}
+
 export async function transcribeVoice(
   token: string,
   audioBlob: Blob,
@@ -314,6 +352,8 @@ export async function transcribeVoice(
     filename?: string;
     language_code?: string;
     model_id?: string;
+    auto_detect?: boolean;
+    voice_language?: VoiceLanguagePreference;
     signal?: AbortSignal;
   }
 ): Promise<VoiceTranscribeResponse> {
@@ -325,6 +365,12 @@ export async function transcribeVoice(
   }
   if (options?.model_id) {
     form.append('model_id', options.model_id);
+  }
+  if (typeof options?.auto_detect === 'boolean') {
+    form.append('auto_detect', String(options.auto_detect));
+  }
+  if (options?.voice_language) {
+    form.append('voice_language', options.voice_language);
   }
 
   const res = await fetch(`${API_BASE}/api/voice/transcribe`, {
@@ -343,12 +389,43 @@ export async function transcribeVoice(
   return (await res.json()) as VoiceTranscribeResponse;
 }
 
+export async function synthesizeVoiceStream(
+  token: string,
+  payload: VoiceSynthesizePayload,
+  signal?: AbortSignal
+): Promise<Response> {
+  const res = await fetch(`${API_BASE}/api/voice/synthesize`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+
+  return res;
+}
+
 export async function synthesizeVoice(
   token: string,
   payload: VoiceSynthesizePayload,
   signal?: AbortSignal
 ): Promise<Blob> {
-  const res = await fetch(`${API_BASE}/api/voice/synthesize`, {
+  const res = await synthesizeVoiceStream(token, payload, signal);
+  return await res.blob();
+}
+
+export async function previewVoice(
+  token: string,
+  payload: VoicePreviewPayload,
+  signal?: AbortSignal
+): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/api/voice/preview`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

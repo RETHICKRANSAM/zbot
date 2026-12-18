@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   AlertCircle,
@@ -14,10 +14,15 @@ import {
 import { AuthScreen } from './components/AuthScreen';
 import { BrandMark } from './components/BrandMark';
 import { Composer } from './components/Composer';
-import { ImageStudio } from './components/ImageStudio';
 import { MessageList } from './components/MessageList';
-import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
+
+const ImageStudio = lazy(() =>
+  import('./components/ImageStudio').then((m) => ({ default: m.ImageStudio }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
 import { hasSavedThemePreference, useTheme } from './hooks/useTheme';
 import {
   ApiError,
@@ -25,13 +30,16 @@ import {
   downloadProtectedImage,
   fetchPublicConfig,
   fetchSettings,
+  fetchVoiceCatalog,
   generateImage,
   getConversationDetail,
   listConversations,
+  previewVoice,
   renameConversation,
   stopChatStream,
   streamChat,
   synthesizeVoice,
+  synthesizeVoiceStream,
   transcribeVoice,
   updateSettings,
 } from './lib/api';
@@ -46,8 +54,118 @@ import type {
   ThemeMode,
   UpdateSettingsPayload,
   UserSettings,
+  VoiceLanguagePreference,
+  VoiceOption,
   VoicePlaybackState,
+  VoicePreviewPayload,
+  VoicePreviewStatus,
+  VoiceSynthesizePayload,
+  VoiceTranscribeResponse,
 } from './types/api';
+
+const MAX_VOICE_CACHE_ENTRIES = 25;
+
+function resolveTtsLanguageCode(pref?: VoiceLanguagePreference | null): string | undefined {
+  if (pref === 'english') return 'en';
+  if (pref === 'tamil') return 'ta';
+  return undefined;
+}
+
+function buildVoiceCacheKey(
+  messageId: string,
+  content: string,
+  voiceId?: string | null,
+  speed?: number | null,
+  voiceLanguage?: VoiceLanguagePreference | null
+): string {
+  return JSON.stringify([
+    messageId,
+    content,
+    voiceId || '',
+    typeof speed === 'number' ? speed : '',
+    voiceLanguage || '',
+  ]);
+}
+
+function canStreamMseMp3(): boolean {
+  return (
+    typeof MediaSource !== 'undefined' &&
+    typeof MediaSource.isTypeSupported === 'function' &&
+    MediaSource.isTypeSupported('audio/mpeg')
+  );
+}
+
+function waitForMediaSourceOpen(mediaSource: MediaSource, signal: AbortSignal): Promise<void> {
+  if (mediaSource.readyState === 'open') {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const cleanup = () => {
+      mediaSource.removeEventListener('sourceopen', onOpen);
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onOpen = () => {
+      cleanup();
+      resolve();
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    mediaSource.addEventListener('sourceopen', onOpen);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function waitForSourceBufferIdle(sourceBuffer: SourceBuffer, signal: AbortSignal): Promise<void> {
+  if (!sourceBuffer.updating) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const cleanup = () => {
+      sourceBuffer.removeEventListener('updateend', onDone);
+      sourceBuffer.removeEventListener('error', onError);
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onDone = () => {
+      cleanup();
+      resolve();
+    };
+    const onError = () => {
+      cleanup();
+      reject(new Error('Audio buffer update failed.'));
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    sourceBuffer.addEventListener('updateend', onDone);
+    sourceBuffer.addEventListener('error', onError);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function appendToSourceBuffer(
+  sourceBuffer: SourceBuffer,
+  chunk: Uint8Array,
+  signal: AbortSignal
+): Promise<void> {
+  await waitForSourceBufferIdle(sourceBuffer, signal);
+  if (signal.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+  const buffer = chunk.slice().buffer;
+  sourceBuffer.appendBuffer(buffer);
+  await waitForSourceBufferIdle(sourceBuffer, signal);
+}
 
 const DEFAULT_FEATURES: FeatureFlags = {
   memory: false,
@@ -96,10 +214,12 @@ export function App() {
 
   // Composer & streaming state
   const [draft, setDraft] = useState('');
+  const [pendingVoiceMeta, setPendingVoiceMeta] = useState<VoiceTranscribeResponse | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [retryNotice, setRetryNotice] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [webSearchEnabled, setWebSearchEnabled] = useState(true);
+  const [voiceCatalog, setVoiceCatalog] = useState<VoiceOption[] | undefined>(undefined);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeStreamRef = useRef<{ conversationId: string; messageId: string } | null>(null);
@@ -119,12 +239,76 @@ export function App() {
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
   const voiceObjectUrlRef = useRef<string | null>(null);
   const voiceAbortControllerRef = useRef<AbortController | null>(null);
+  const voiceStreamReaderRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
+  const voiceMediaSourceRef = useRef<MediaSource | null>(null);
   const voiceRequestSeqRef = useRef(0);
+  const voiceAudioCacheRef = useRef<Map<string, Blob>>(new Map());
+
+  // Settings voice preview playback state
+  const [voicePreviewStatus, setVoicePreviewStatus] = useState<VoicePreviewStatus>('idle');
+  const [voicePreviewError, setVoicePreviewError] = useState<string | null>(null);
+  const voicePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voicePreviewUrlRef = useRef<string | null>(null);
+  const voicePreviewAbortRef = useRef<AbortController | null>(null);
+  const voicePreviewSeqRef = useRef(0);
+
+  const stopPreviewVoice = useCallback((resetState = true) => {
+    voicePreviewSeqRef.current += 1;
+    voicePreviewAbortRef.current?.abort();
+    voicePreviewAbortRef.current = null;
+
+    const previewAudio = voicePreviewAudioRef.current;
+    if (previewAudio) {
+      previewAudio.onended = null;
+      previewAudio.onerror = null;
+      try {
+        previewAudio.pause();
+        previewAudio.removeAttribute('src');
+        previewAudio.load();
+      } catch {
+        // ignore preview audio cleanup errors
+      }
+      voicePreviewAudioRef.current = null;
+    }
+
+    if (voicePreviewUrlRef.current) {
+      URL.revokeObjectURL(voicePreviewUrlRef.current);
+      voicePreviewUrlRef.current = null;
+    }
+
+    if (resetState) {
+      setVoicePreviewStatus('idle');
+      setVoicePreviewError(null);
+    }
+  }, []);
 
   const stopAndCleanupVoice = useCallback((resetState = true) => {
     voiceRequestSeqRef.current += 1;
     voiceAbortControllerRef.current?.abort();
     voiceAbortControllerRef.current = null;
+
+    const reader = voiceStreamReaderRef.current;
+    voiceStreamReaderRef.current = null;
+    if (reader) {
+      void reader.cancel().catch(() => {});
+    }
+
+    const mediaSource = voiceMediaSourceRef.current;
+    voiceMediaSourceRef.current = null;
+    if (mediaSource) {
+      try {
+        if (mediaSource.readyState === 'open') {
+          for (const sb of Array.from(mediaSource.sourceBuffers)) {
+            if (sb.updating) {
+              sb.abort();
+            }
+          }
+          mediaSource.endOfStream();
+        }
+      } catch {
+        // ignore MediaSource cleanup errors
+      }
+    }
 
     const audio = voiceAudioRef.current;
     if (audio) {
@@ -155,8 +339,9 @@ export function App() {
   useEffect(() => {
     return () => {
       stopAndCleanupVoice(false);
+      stopPreviewVoice(false);
     };
-  }, [stopAndCleanupVoice]);
+  }, [stopAndCleanupVoice, stopPreviewVoice]);
 
   const token = session?.access_token || null;
 
@@ -193,12 +378,15 @@ export function App() {
       }
       abortControllerRef.current?.abort();
       stopAndCleanupVoice(true);
+      stopPreviewVoice(true);
+      voiceAudioCacheRef.current.clear();
+      setPendingVoiceMeta(null);
       setAuthNotice('Your session has expired. Please sign in again.');
       await supabase?.auth.signOut();
     } finally {
       handlingExpiredRef.current = false;
     }
-  }, [stopAndCleanupVoice]);
+  }, [stopAndCleanupVoice, stopPreviewVoice]);
 
   // 1. Initialize Supabase auth session
   useEffect(() => {
@@ -237,6 +425,10 @@ export function App() {
       }
       if (!nextSession) {
         stopAndCleanupVoice(true);
+        stopPreviewVoice(true);
+        voiceAudioCacheRef.current.clear();
+        setPendingVoiceMeta(null);
+        setVoiceCatalog(undefined);
         setConversations([]);
         setActiveConversationId(null);
         setMessages([]);
@@ -248,7 +440,7 @@ export function App() {
       mounted = false;
       subscription.subscription.unsubscribe();
     };
-  }, [stopAndCleanupVoice]);
+  }, [stopAndCleanupVoice, stopPreviewVoice]);
 
   // 2. Load public config once
   useEffect(() => {
@@ -265,7 +457,16 @@ export function App() {
     setSettingsLoading(true);
     setSettingsError(null);
     try {
-      let data = await fetchSettings(token);
+      const data = await fetchSettings(token);
+      setUserSettings(data);
+      setWebSearchEnabled(data.web_search_enabled ?? true);
+      if (
+        data.theme &&
+        (data.theme === 'light' || data.theme === 'dark' || hasSavedThemePreference())
+      ) {
+        setTheme(data.theme);
+      }
+
       const emailPrefix = session?.user?.email?.split('@')[0] || null;
       const syncPatch: UpdateSettingsPayload = {};
       if (oauthName && (!data.display_name || data.display_name === emailPrefix)) {
@@ -275,19 +476,11 @@ export function App() {
         syncPatch.avatar_url = oauthAvatar;
       }
       if (Object.keys(syncPatch).length > 0) {
-        try {
-          data = await updateSettings(token, syncPatch);
-        } catch {
-          // Keep fetched profile even if optional sync patch fails
-        }
-      }
-      setUserSettings(data);
-      setWebSearchEnabled(data.web_search_enabled ?? true);
-      if (
-        data.theme &&
-        (data.theme === 'light' || data.theme === 'dark' || hasSavedThemePreference())
-      ) {
-        setTheme(data.theme);
+        void updateSettings(token, syncPatch)
+          .then((synced) => setUserSettings(synced))
+          .catch(() => {
+            // Keep fetched profile even if optional background sync patch fails
+          });
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -305,6 +498,29 @@ export function App() {
       void loadSettings();
     }
   }, [token, loadSettings]);
+
+  useEffect(() => {
+    if (
+      !settingsOpen ||
+      !token ||
+      !publicConfig?.features.voice ||
+      publicConfig.voice_options?.length ||
+      voiceCatalog?.length
+    ) {
+      return;
+    }
+    const controller = new AbortController();
+    fetchVoiceCatalog(token, controller.signal)
+      .then((res) => {
+        if (!controller.signal.aborted && Array.isArray(res.voices) && res.voices.length > 0) {
+          setVoiceCatalog(res.voices);
+        }
+      })
+      .catch(() => {
+        // Fallback curated defaults remain available in SettingsModal
+      });
+    return () => controller.abort();
+  }, [settingsOpen, token, publicConfig, voiceCatalog]);
 
   // 4. Load conversations (with debounced search)
   const loadConversations = useCallback(
@@ -330,6 +546,10 @@ export function App() {
 
   useEffect(() => {
     if (!token) return;
+    if (!searchQuery.trim()) {
+      void loadConversations('');
+      return;
+    }
     const handle = setTimeout(() => {
       void loadConversations(searchQuery);
     }, 220);
@@ -344,6 +564,7 @@ export function App() {
         abortControllerRef.current?.abort();
       }
       stopAndCleanupVoice(true);
+      setPendingVoiceMeta(null);
       setWorkspaceMode('chat');
       setActiveConversationId(conversationId);
       setChatLoading(true);
@@ -368,6 +589,7 @@ export function App() {
       abortControllerRef.current?.abort();
     }
     stopAndCleanupVoice(true);
+    setPendingVoiceMeta(null);
     setActiveConversationId(null);
     setMessages([]);
     setChatError(null);
@@ -409,6 +631,10 @@ export function App() {
     const updated = await updateSettings(token, payload);
     setUserSettings(updated);
     setWebSearchEnabled(updated.web_search_enabled ?? true);
+    if (updated.voice_enabled === false || payload.voice_enabled === false) {
+      stopAndCleanupVoice(true);
+      stopPreviewVoice(true);
+    }
   };
 
   const handleModelSelect = async (nextModel: string) => {
@@ -438,18 +664,40 @@ export function App() {
   const handleSignOut = async () => {
     abortControllerRef.current?.abort();
     stopAndCleanupVoice(true);
+    stopPreviewVoice(true);
+    voiceAudioCacheRef.current.clear();
+    setPendingVoiceMeta(null);
     setAuthNotice(null);
     await supabase?.auth.signOut();
   };
 
+  const handleDraftChange = useCallback((next: string) => {
+    setDraft(next);
+    if (!next.trim()) {
+      setPendingVoiceMeta(null);
+    }
+  }, []);
+
   const handleTranscribeVoice = useCallback(
-    async (audioBlob: Blob, filename: string, signal: AbortSignal): Promise<string> => {
+    async (
+      audioBlob: Blob,
+      filename: string,
+      signal: AbortSignal
+    ): Promise<VoiceTranscribeResponse> => {
       if (!token) {
         throw new Error('Please sign in to use voice input.');
       }
       try {
-        const result = await transcribeVoice(token, audioBlob, { filename, signal });
-        return result.text;
+        return await transcribeVoice(token, audioBlob, {
+          filename,
+          signal,
+          ...(userSettings?.voice_language
+            ? { voice_language: userSettings.voice_language }
+            : {}),
+          ...(typeof userSettings?.voice_auto_detect === 'boolean'
+            ? { auto_detect: userSettings.voice_auto_detect }
+            : {}),
+        });
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           void handleExpiredSession();
@@ -457,72 +705,366 @@ export function App() {
         throw err;
       }
     },
-    [token, handleExpiredSession]
+    [token, userSettings?.voice_language, userSettings?.voice_auto_detect, handleExpiredSession]
+  );
+
+  const getCachedVoiceAudio = useCallback((key: string): Blob | null => {
+    const cache = voiceAudioCacheRef.current;
+    const cached = cache.get(key);
+    if (!cached) return null;
+    cache.delete(key);
+    cache.set(key, cached);
+    return cached;
+  }, []);
+
+  const setCachedVoiceAudio = useCallback((key: string, blob: Blob) => {
+    if (blob.size <= 0) return;
+    const cache = voiceAudioCacheRef.current;
+    if (cache.has(key)) {
+      cache.delete(key);
+    } else if (cache.size >= MAX_VOICE_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        cache.delete(oldestKey);
+      }
+    }
+    cache.set(key, blob);
+  }, []);
+
+  const playAudioBlob = useCallback(
+    async (
+      messageId: string,
+      audioBlob: Blob,
+      requestSeq: number,
+      signal: AbortSignal
+    ): Promise<void> => {
+      if (signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+        return;
+      }
+
+      const objectUrl = URL.createObjectURL(audioBlob);
+      if (signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+
+      voiceObjectUrlRef.current = objectUrl;
+      const audio = new Audio(objectUrl);
+      voiceAudioRef.current = audio;
+
+      audio.onended = () => {
+        if (voiceRequestSeqRef.current === requestSeq) {
+          stopAndCleanupVoice(true);
+        }
+      };
+
+      audio.onerror = () => {
+        if (voiceRequestSeqRef.current === requestSeq) {
+          stopAndCleanupVoice(false);
+          setVoicePlayback({
+            messageId,
+            status: 'error',
+            error: 'Unable to play synthesized audio.',
+          });
+        }
+      };
+
+      try {
+        await audio.play();
+      } catch (playErr) {
+        if (voiceRequestSeqRef.current !== requestSeq || signal.aborted) {
+          return;
+        }
+        if (playErr instanceof DOMException && playErr.name === 'NotAllowedError') {
+          setVoicePlayback({ messageId, status: 'paused', error: null });
+          return;
+        }
+        throw playErr;
+      }
+
+      if (voiceRequestSeqRef.current === requestSeq && !signal.aborted) {
+        setVoicePlayback({ messageId, status: 'playing', error: null });
+      }
+    },
+    [stopAndCleanupVoice]
+  );
+
+  const handlePreviewVoice = useCallback(
+    async (payload: VoicePreviewPayload) => {
+      if (!token) return;
+      stopAndCleanupVoice(true);
+      stopPreviewVoice(false);
+
+      const previewSeq = voicePreviewSeqRef.current;
+      const controller = new AbortController();
+      voicePreviewAbortRef.current = controller;
+      setVoicePreviewStatus('loading');
+      setVoicePreviewError(null);
+
+      try {
+        const audioBlob = await previewVoice(token, payload, controller.signal);
+        if (controller.signal.aborted || voicePreviewSeqRef.current !== previewSeq) {
+          return;
+        }
+
+        const objectUrl = URL.createObjectURL(audioBlob);
+        if (controller.signal.aborted || voicePreviewSeqRef.current !== previewSeq) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+
+        voicePreviewUrlRef.current = objectUrl;
+        const audio = new Audio(objectUrl);
+        voicePreviewAudioRef.current = audio;
+
+        audio.onended = () => {
+          if (voicePreviewSeqRef.current === previewSeq) {
+            stopPreviewVoice(true);
+          }
+        };
+
+        audio.onerror = () => {
+          if (voicePreviewSeqRef.current === previewSeq) {
+            stopPreviewVoice(false);
+            setVoicePreviewStatus('error');
+            setVoicePreviewError('Unable to play preview audio.');
+          }
+        };
+
+        await audio.play();
+        if (voicePreviewSeqRef.current === previewSeq && !controller.signal.aborted) {
+          setVoicePreviewStatus('playing');
+        }
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          voicePreviewSeqRef.current !== previewSeq ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          return;
+        }
+        if (err instanceof ApiError && err.status === 401) {
+          stopPreviewVoice(true);
+          void handleExpiredSession();
+          return;
+        }
+        stopPreviewVoice(false);
+        setVoicePreviewStatus('error');
+        setVoicePreviewError(
+          err instanceof ApiError || err instanceof Error
+            ? err.message
+            : 'Failed to preview voice.'
+        );
+      } finally {
+        if (voicePreviewAbortRef.current === controller) {
+          voicePreviewAbortRef.current = null;
+        }
+      }
+    },
+    [token, handleExpiredSession, stopAndCleanupVoice, stopPreviewVoice]
   );
 
   const handlePlayVoice = useCallback(
     async (message: ChatMessage) => {
       if (!token || !message.content.trim()) return;
 
+      stopPreviewVoice(true);
       stopAndCleanupVoice(false);
       const requestSeq = voiceRequestSeqRef.current;
       const controller = new AbortController();
       voiceAbortControllerRef.current = controller;
       setVoicePlayback({ messageId: message.id, status: 'loading', error: null });
 
+      const voiceId = userSettings?.voice_id;
+      const voiceSpeed = userSettings?.voice_speed;
+      const voiceLanguage = userSettings?.voice_language;
+      const languageCode = resolveTtsLanguageCode(voiceLanguage);
+
+      const ttsPayload: VoiceSynthesizePayload = {
+        text: message.content,
+        ...(voiceId ? { voice_id: voiceId } : {}),
+        ...(typeof voiceSpeed === 'number' ? { speed: voiceSpeed } : {}),
+        ...(voiceLanguage ? { voice_language: voiceLanguage } : {}),
+        ...(languageCode ? { language_code: languageCode } : {}),
+      };
+
+      const cacheKey = buildVoiceCacheKey(
+        message.id,
+        message.content,
+        voiceId,
+        voiceSpeed,
+        voiceLanguage
+      );
+
       try {
-        const audioBlob = await synthesizeVoice(
-          token,
-          { text: message.content },
-          controller.signal
-        );
-        if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+        const cachedBlob = getCachedVoiceAudio(cacheKey);
+        if (cachedBlob) {
+          await playAudioBlob(message.id, cachedBlob, requestSeq, controller.signal);
           return;
         }
 
-        const objectUrl = URL.createObjectURL(audioBlob);
+        if (canStreamMseMp3()) {
+          const response = await synthesizeVoiceStream(token, ttsPayload, controller.signal);
+          if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+            return;
+          }
+
+          if (typeof response.body?.getReader !== 'function') {
+            const fallbackBlob = await response.blob();
+            if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+              return;
+            }
+            setCachedVoiceAudio(cacheKey, fallbackBlob);
+            await playAudioBlob(message.id, fallbackBlob, requestSeq, controller.signal);
+            return;
+          }
+
+          const reader = response.body.getReader();
+          voiceStreamReaderRef.current = reader;
+          const collectedChunks: BlobPart[] = [];
+          let playbackStarted = false;
+
+          try {
+            const mediaSource = new MediaSource();
+            voiceMediaSourceRef.current = mediaSource;
+            const objectUrl = URL.createObjectURL(mediaSource);
+            if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+              URL.revokeObjectURL(objectUrl);
+              return;
+            }
+            voiceObjectUrlRef.current = objectUrl;
+            const audio = new Audio(objectUrl);
+            voiceAudioRef.current = audio;
+
+            audio.onended = () => {
+              if (voiceRequestSeqRef.current === requestSeq) {
+                stopAndCleanupVoice(true);
+              }
+            };
+            audio.onerror = () => {
+              if (voiceRequestSeqRef.current === requestSeq) {
+                stopAndCleanupVoice(false);
+                setVoicePlayback({
+                  messageId: message.id,
+                  status: 'error',
+                  error: 'Unable to play synthesized audio.',
+                });
+              }
+            };
+
+            await waitForMediaSourceOpen(mediaSource, controller.signal);
+            if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+              return;
+            }
+
+            const sourceBuffer = mediaSource.addSourceBuffer('audio/mpeg');
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+                return;
+              }
+              if (done) break;
+              if (!value || value.byteLength === 0) continue;
+
+              collectedChunks.push(value.slice());
+              await appendToSourceBuffer(sourceBuffer, value, controller.signal);
+
+              if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+                return;
+              }
+
+              if (!playbackStarted) {
+                playbackStarted = true;
+                try {
+                  await audio.play();
+                  if (voiceRequestSeqRef.current === requestSeq && !controller.signal.aborted) {
+                    setVoicePlayback({ messageId: message.id, status: 'playing', error: null });
+                  }
+                } catch (playErr) {
+                  if (voiceRequestSeqRef.current !== requestSeq || controller.signal.aborted) {
+                    return;
+                  }
+                  if (playErr instanceof DOMException && playErr.name === 'NotAllowedError') {
+                    setVoicePlayback({ messageId: message.id, status: 'paused', error: null });
+                  } else {
+                    throw playErr;
+                  }
+                }
+              }
+            }
+
+            if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+              return;
+            }
+
+            if (collectedChunks.length === 0) {
+              throw new Error('Empty audio stream received.');
+            }
+
+            await waitForSourceBufferIdle(sourceBuffer, controller.signal);
+            if (mediaSource.readyState === 'open') {
+              mediaSource.endOfStream();
+            }
+            setCachedVoiceAudio(cacheKey, new Blob(collectedChunks, { type: 'audio/mpeg' }));
+            return;
+          } catch (mseErr) {
+            if (
+              playbackStarted ||
+              controller.signal.aborted ||
+              voiceRequestSeqRef.current !== requestSeq ||
+              (mseErr instanceof DOMException && mseErr.name === 'AbortError')
+            ) {
+              throw mseErr;
+            }
+
+            // Fallback cleanly to buffered Blob playback before audio started
+            const failingAudio = voiceAudioRef.current;
+            voiceAudioRef.current = null;
+            if (failingAudio) {
+              failingAudio.onended = null;
+              failingAudio.onerror = null;
+              try {
+                failingAudio.pause();
+                failingAudio.removeAttribute('src');
+                failingAudio.load();
+              } catch {
+                // ignore
+              }
+            }
+            voiceMediaSourceRef.current = null;
+            if (voiceObjectUrlRef.current) {
+              URL.revokeObjectURL(voiceObjectUrlRef.current);
+              voiceObjectUrlRef.current = null;
+            }
+
+            while (true) {
+              const { done, value } = await reader.read();
+              if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
+                return;
+              }
+              if (done) break;
+              if (value && value.byteLength > 0) {
+                collectedChunks.push(value.slice());
+              }
+            }
+            const fallbackBlob = new Blob(collectedChunks, { type: 'audio/mpeg' });
+            setCachedVoiceAudio(cacheKey, fallbackBlob);
+            await playAudioBlob(message.id, fallbackBlob, requestSeq, controller.signal);
+            return;
+          } finally {
+            if (voiceStreamReaderRef.current === reader) {
+              voiceStreamReaderRef.current = null;
+            }
+          }
+        }
+
+        const audioBlob = await synthesizeVoice(token, ttsPayload, controller.signal);
         if (controller.signal.aborted || voiceRequestSeqRef.current !== requestSeq) {
-          URL.revokeObjectURL(objectUrl);
           return;
         }
-
-        voiceObjectUrlRef.current = objectUrl;
-        const audio = new Audio(objectUrl);
-        voiceAudioRef.current = audio;
-
-        audio.onended = () => {
-          if (voiceRequestSeqRef.current === requestSeq) {
-            stopAndCleanupVoice(true);
-          }
-        };
-
-        audio.onerror = () => {
-          if (voiceRequestSeqRef.current === requestSeq) {
-            stopAndCleanupVoice(false);
-            setVoicePlayback({
-              messageId: message.id,
-              status: 'error',
-              error: 'Unable to play synthesized audio.',
-            });
-          }
-        };
-
-        try {
-          await audio.play();
-        } catch (playErr) {
-          if (voiceRequestSeqRef.current !== requestSeq || controller.signal.aborted) {
-            return;
-          }
-          if (playErr instanceof DOMException && playErr.name === 'NotAllowedError') {
-            setVoicePlayback({ messageId: message.id, status: 'paused', error: null });
-            return;
-          }
-          throw playErr;
-        }
-
-        if (voiceRequestSeqRef.current === requestSeq && !controller.signal.aborted) {
-          setVoicePlayback({ messageId: message.id, status: 'playing', error: null });
-        }
+        setCachedVoiceAudio(cacheKey, audioBlob);
+        await playAudioBlob(message.id, audioBlob, requestSeq, controller.signal);
       } catch (err) {
         if (
           controller.signal.aborted ||
@@ -552,7 +1094,18 @@ export function App() {
         }
       }
     },
-    [token, handleExpiredSession, stopAndCleanupVoice]
+    [
+      token,
+      userSettings?.voice_id,
+      userSettings?.voice_speed,
+      userSettings?.voice_language,
+      handleExpiredSession,
+      stopPreviewVoice,
+      stopAndCleanupVoice,
+      getCachedVoiceAudio,
+      setCachedVoiceAudio,
+      playAudioBlob,
+    ]
   );
 
   const handlePauseVoice = useCallback(() => {
@@ -585,6 +1138,36 @@ export function App() {
     stopAndCleanupVoice(true);
   }, [stopAndCleanupVoice]);
 
+  const runStreamRef = useRef<
+    ((options: { content?: string; regenerate?: boolean; targetMessageId?: string }) => Promise<void>) | null
+  >(null);
+  const handleDownloadChatImageRef = useRef<((image: ImageRecord) => Promise<void>) | null>(null);
+
+  const handleSelectStarterPrompt = useCallback((prompt: string) => {
+    void runStreamRef.current?.({ content: prompt });
+  }, []);
+
+  const handleRegenerateMessage = useCallback((assistantMsgId: string) => {
+    void runStreamRef.current?.({ regenerate: true, targetMessageId: assistantMsgId });
+  }, []);
+
+  const handleEditChatImage = useCallback((image: ImageRecord) => {
+    setEditSeedImage(image);
+    setWorkspaceMode('images');
+  }, []);
+
+  const handleDownloadMessageImage = useCallback((image: ImageRecord) => {
+    void handleDownloadChatImageRef.current?.(image);
+  }, []);
+
+  const handlePlayMessageVoice = useCallback((msg: ChatMessage) => {
+    void handlePlayVoice(msg);
+  }, [handlePlayVoice]);
+
+  const handleResumeMessageVoice = useCallback(() => {
+    void handleResumeVoice();
+  }, [handleResumeVoice]);
+
   const handleDownloadChatImage = async (image: ImageRecord) => {
     if (!token) return;
     setBannerError(null);
@@ -598,6 +1181,7 @@ export function App() {
       setBannerError(err instanceof Error ? err.message : 'Failed to download image.');
     }
   };
+  handleDownloadChatImageRef.current = handleDownloadChatImage;
 
   // 7. Streaming Send & Regenerate (F2, F3, F6) + Image Intent Routing
   const runStream = async (options: {
@@ -622,6 +1206,7 @@ export function App() {
     let imageModelOverride: string | undefined;
     let replaceAssistantId: string | undefined;
     let precedingUnsavedUserId: string | undefined;
+    let voiceMetaToSend: VoiceTranscribeResponse | null = null;
 
     if (options.regenerate) {
       if (
@@ -696,6 +1281,8 @@ export function App() {
     } else {
       const userContent = (options.content || '').trim();
       if (!userContent) return;
+      voiceMetaToSend = pendingVoiceMeta;
+      setPendingVoiceMeta(null);
       setDraft('');
       if (imageFeatureEnabled && detectImageGenerationIntent(userContent)) {
         imagePromptToGenerate = userContent;
@@ -824,6 +1411,25 @@ export function App() {
     activeStreamRef.current = null;
     setIsStreaming(true);
 
+    let bufferedDelta = '';
+    let firstDeltaFlushed = false;
+    let deltaRafId: number | null = null;
+
+    const flushBufferedDelta = () => {
+      if (deltaRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(deltaRafId);
+        deltaRafId = null;
+      }
+      if (!bufferedDelta) return;
+      const chunk = bufferedDelta;
+      bufferedDelta = '';
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === currentAssistantId ? { ...m, content: m.content + chunk } : m
+        )
+      );
+    };
+
     try {
       await streamChat(
         token,
@@ -836,6 +1442,20 @@ export function App() {
             (userSettings?.features || publicConfig?.features || DEFAULT_FEATURES).web_search
               ? webSearchEnabled
               : undefined,
+          ...(voiceMetaToSend
+            ? {
+                voice_mode: true,
+                ...(userSettings?.voice_language
+                  ? { voice_language: userSettings.voice_language }
+                  : {}),
+                ...(voiceMetaToSend.language_code
+                  ? { stt_language_code: voiceMetaToSend.language_code }
+                  : {}),
+                ...(typeof voiceMetaToSend.language_probability === 'number'
+                  ? { stt_language_probability: voiceMetaToSend.language_probability }
+                  : {}),
+              }
+            : {}),
         },
         {
           onMeta: ({ conversation, user_message, assistant_message }) => {
@@ -907,13 +1527,21 @@ export function App() {
           },
           onDelta: ({ text }) => {
             setRetryNotice(null);
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === currentAssistantId ? { ...m, content: m.content + text } : m
-              )
-            );
+            bufferedDelta += text;
+            if (!firstDeltaFlushed || typeof requestAnimationFrame !== 'function') {
+              firstDeltaFlushed = true;
+              flushBufferedDelta();
+              return;
+            }
+            if (deltaRafId === null) {
+              deltaRafId = requestAnimationFrame(() => {
+                deltaRafId = null;
+                flushBufferedDelta();
+              });
+            }
           },
           onDone: ({ message }) => {
+            flushBufferedDelta();
             setRetryNotice(null);
             setMessages((prev) =>
               prev.map((m) => (m.id === currentAssistantId ? message : m))
@@ -921,6 +1549,7 @@ export function App() {
             void loadConversations(searchQuery);
           },
           onError: ({ message, partial_content }) => {
+            flushBufferedDelta();
             setRetryNotice(null);
             setMessages((prev) =>
               prev.map((m) =>
@@ -939,6 +1568,7 @@ export function App() {
         controller.signal
       );
     } catch (err) {
+      flushBufferedDelta();
       if (err instanceof DOMException && err.name === 'AbortError') {
         setMessages((prev) =>
           prev.map((m) =>
@@ -972,6 +1602,7 @@ export function App() {
       activeStreamRef.current = null;
     }
   };
+  runStreamRef.current = runStream;
 
   const handleStop = async () => {
     const active = activeStreamRef.current;
@@ -1195,16 +1826,24 @@ export function App() {
 
         <main className="relative flex-1 flex flex-col min-h-0">
           {workspaceMode === 'images' && imageGenerationEnabled && token ? (
-            <ImageStudio
-              token={token}
-              publicConfig={publicConfig}
-              activeConversationId={activeConversationId}
-              initialEditImage={editSeedImage}
-              onClearInitialEdit={clearEditSeedImage}
-              initialUploadFile={editSeedFile}
-              onClearInitialUpload={clearEditSeedFile}
-              onSessionExpired={() => void handleExpiredSession()}
-            />
+            <Suspense
+              fallback={
+                <div className="flex-1 flex items-center justify-center">
+                  <Loader2 className="w-5 h-5 animate-spin text-[var(--z-accent)]" />
+                </div>
+              }
+            >
+              <ImageStudio
+                token={token}
+                publicConfig={publicConfig}
+                activeConversationId={activeConversationId}
+                initialEditImage={editSeedImage}
+                onClearInitialEdit={clearEditSeedImage}
+                initialUploadFile={editSeedFile}
+                onClearInitialUpload={clearEditSeedFile}
+                onSessionExpired={() => void handleExpiredSession()}
+              />
+            </Suspense>
           ) : (
             <>
               <MessageList
@@ -1216,26 +1855,21 @@ export function App() {
                 onRetryLoad={() => {
                   if (activeConversationId) void selectConversation(activeConversationId);
                 }}
-                onSelectPrompt={(prompt) => void runStream({ content: prompt })}
-                onRegenerate={(assistantMsgId) =>
-                  void runStream({ regenerate: true, targetMessageId: assistantMsgId })
-                }
-                onEditImage={(image) => {
-                  setEditSeedImage(image);
-                  setWorkspaceMode('images');
-                }}
-                onDownloadImage={(image) => void handleDownloadChatImage(image)}
-                voiceEnabled={features.voice}
+                onSelectPrompt={handleSelectStarterPrompt}
+                onRegenerate={handleRegenerateMessage}
+                onEditImage={handleEditChatImage}
+                onDownloadImage={handleDownloadMessageImage}
+                voiceEnabled={features.voice && (userSettings?.voice_enabled ?? true)}
                 voicePlayback={voicePlayback}
-                onPlayVoice={(msg) => void handlePlayVoice(msg)}
+                onPlayVoice={handlePlayMessageVoice}
                 onPauseVoice={handlePauseVoice}
-                onResumeVoice={() => void handleResumeVoice()}
+                onResumeVoice={handleResumeMessageVoice}
                 onStopVoice={handleStopVoice}
               />
 
               <Composer
                 value={draft}
-                onChange={setDraft}
+                onChange={handleDraftChange}
                 onSend={() => void runStream({ content: draft })}
                 onStop={() => void handleStop()}
                 isStreaming={isStreaming}
@@ -1252,23 +1886,36 @@ export function App() {
                 selectedModel={activeModelLabel}
                 onSelectModel={(m) => void handleModelSelect(m)}
                 onTranscribeVoice={handleTranscribeVoice}
+                onVoiceTranscribed={setPendingVoiceMeta}
               />
             </>
           )}
         </main>
       </div>
 
-      <SettingsModal
-        isOpen={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        publicConfig={publicConfig}
-        settings={userSettings}
-        loading={settingsLoading}
-        error={settingsError}
-        onRetryLoad={() => void loadSettings()}
-        onSave={handleSaveSettings}
-        onThemeChange={setTheme}
-      />
+      <Suspense fallback={null}>
+        {settingsOpen && (
+          <SettingsModal
+            isOpen={settingsOpen}
+            onClose={() => {
+              stopPreviewVoice(true);
+              setSettingsOpen(false);
+            }}
+            publicConfig={publicConfig}
+            settings={userSettings}
+            loading={settingsLoading}
+            error={settingsError}
+            onRetryLoad={() => void loadSettings()}
+            onSave={handleSaveSettings}
+            onThemeChange={setTheme}
+            voiceOptions={voiceCatalog}
+            voicePreviewStatus={voicePreviewStatus}
+            voicePreviewError={voicePreviewError}
+            onPreviewVoice={handlePreviewVoice}
+            onStopPreviewVoice={() => stopPreviewVoice(true)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }
