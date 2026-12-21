@@ -191,6 +191,7 @@ class ChatStreamRequest(BaseModel):
     voice_language: VoiceLanguagePreference | None = None
     stt_language_code: str | None = Field(default=None, max_length=16)
     stt_language_probability: float | None = Field(default=None, ge=0.0, le=1.0)
+    client_message_id: str | None = Field(default=None, max_length=128)
 
     @field_validator("voice_language", mode="before")
     @classmethod
@@ -208,12 +209,30 @@ class ChatStreamRequest(BaseModel):
         cleaned = v.strip()
         return cleaned or None
 
+    @field_validator("client_message_id")
+    @classmethod
+    def normalize_client_message_id(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned or None
+
     @field_validator("content")
     @classmethod
     def normalize_content(cls, v: str | None) -> str | None:
         if v is None:
             return None
         return v.strip()
+
+
+class ChatCompletionResponse(BaseModel):
+    conversation: ConversationResponse
+    user_message: MessageResponse | None = None
+    assistant_message: MessageResponse
+
+
+ChatRequest = ChatStreamRequest
+ChatResponse = ChatCompletionResponse
 
 
 class ChatStopRequest(BaseModel):

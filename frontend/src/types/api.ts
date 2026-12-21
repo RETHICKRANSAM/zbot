@@ -135,11 +135,18 @@ export interface ChatStreamRequest {
   content?: string;
   regenerate?: boolean;
   target_message_id?: string;
+  client_message_id?: string;
   web_search?: boolean;
   voice_mode?: boolean;
   voice_language?: VoiceLanguagePreference;
   stt_language_code?: string;
   stt_language_probability?: number;
+}
+
+export interface ChatResponse {
+  conversation: Conversation;
+  user_message: ChatMessage | null;
+  assistant_message: ChatMessage;
 }
 
 export interface Conversation {
@@ -202,6 +209,7 @@ export interface StreamCallbacks {
     max_attempts: number;
     retry_after: number;
     reason: string;
+    model?: string;
   }) => void;
   onSearchStatus?: (payload: {
     message_id: string;

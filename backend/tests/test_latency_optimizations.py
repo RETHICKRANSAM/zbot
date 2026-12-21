@@ -161,3 +161,58 @@ async def test_default_genai_client_reused_and_thinking_config_selected() -> Non
     assert tc25 is not None and tc25.thinking_budget == 0
 
     assert _build_gemini_thinking_config("gemini-3.5-flash-lite", "off") is None
+
+
+@pytest.mark.asyncio
+async def test_stalled_gemini_model_falls_back_immediately_to_fast_default(make_test_app) -> None:
+    """When selected secondary model (e.g. gemini-3.5-flash) stalls past first-token timeout, switch immediately to fast default."""
+    called_models: list[str] = []
+
+    class StallingThenFastGenAI:
+        def __init__(self) -> None:
+            async def _generate_content_stream(**kwargs: Any):
+                m = kwargs["model"]
+                called_models.append(m)
+                if m == "gemini-3.5-flash":
+                    await asyncio.sleep(0.5)
+                    raise AssertionError("Should have timed out and switched before sleep completed")
+
+                async def fast_gen():
+                    yield SimpleNamespace(
+                        candidates=[
+                            SimpleNamespace(
+                                content=SimpleNamespace(parts=[SimpleNamespace(text="Fast reply from lite.", thought=False)]),
+                                grounding_metadata=None,
+                                finish_reason="STOP",
+                            )
+                        ]
+                    )
+
+                return fast_gen()
+
+            self.aio = SimpleNamespace(
+                models=SimpleNamespace(generate_content_stream=_generate_content_stream)
+            )
+
+    app, client = make_test_app(
+        llm_provider="gemini",
+        llm_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        llm_default_model="gemini-3.5-flash-lite",
+        llm_available_models="gemini-3.5-flash-lite,gemini-3.5-flash",
+        llm_first_token_timeout_seconds=0.05,
+        llm_retry_base_delay_seconds=0.01,
+        feature_web_search=False,
+    )
+    app.state.genai_client_factory = lambda _k, _t: StallingThenFastGenAI()
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        await api.patch("/api/settings", json={"model": "gemini-3.5-flash"}, headers=headers)
+        res = await api.post("/api/chat/stream", json={"content": "diff between docker image and container"}, headers=headers)
+        assert res.status_code == 200
+        assert "event: retry" in res.text
+        assert "model_fallback" in res.text
+        assert "Fast reply from lite." in res.text
+        assert called_models == ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
+
+    await client.aclose()

@@ -36,7 +36,7 @@ import type {
 import { BrandMark } from './BrandMark';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
-interface MessageListProps {
+export interface MessageListProps {
   messages: ChatMessage[];
   loading: boolean;
   error: string | null;
@@ -750,7 +750,7 @@ const MessageRow = memo(
             />
           )}
 
-          {msg.content && (
+          {Boolean(msg.content) && (
             <div className="text-[var(--text-primary)]">
               <MarkdownRenderer content={msg.content} isStreaming={msg.status === 'streaming'} />
             </div>
@@ -859,67 +859,170 @@ export function MessageList({
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const isPinnedToBottomRef = useRef(true);
-  const prevMessageCountRef = useRef(messages.length);
-  const prevStreamingRef = useRef(isStreaming);
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
-  const [liveAnnouncement, setLiveAnnouncement] = useState('');
-
   const lastMessage = messages[messages.length - 1];
+  const prevTailRole = messages.length >= 2 ? messages[messages.length - 2]?.role : undefined;
   const lastContent = lastMessage?.content;
   const lastStatus = lastMessage?.status;
   const lastSearchStatus = lastMessage?.metadata?.web_search?.status;
   const lastImageGenStatus = lastMessage?.metadata?.image_generation?.status;
+  const lastGeneratedImageId = lastMessage?.metadata?.generated_image?.id;
   const hasFeed = !loading && !(error && messages.length === 0) && messages.length > 0;
+
+  const isPinnedToBottomRef = useRef(true);
+  const prevMessageCountRef = useRef(messages.length);
+  const prevStreamingRef = useRef(isStreaming);
+  const prevAutoScrollStreamingRef = useRef(isStreaming);
+  const prevLastStatusRef = useRef(lastStatus);
+  const isProgrammaticSmoothScrollRef = useRef(false);
+  const smoothScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
+
+  const clearSmoothScrollGuard = useCallback(() => {
+    isProgrammaticSmoothScrollRef.current = false;
+    if (smoothScrollTimerRef.current !== null) {
+      clearTimeout(smoothScrollTimerRef.current);
+      smoothScrollTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearSmoothScrollGuard();
+  }, [clearSmoothScrollGuard]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const handleScrollEnd = () => {
+      clearSmoothScrollGuard();
+    };
+    el.addEventListener('scrollend', handleScrollEnd);
+    return () => {
+      el.removeEventListener('scrollend', handleScrollEnd);
+    };
+  }, [clearSmoothScrollGuard, hasFeed]);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const currentTop = el.scrollTop;
+    const prevTop = lastScrollTopRef.current;
+    lastScrollTopRef.current = currentTop;
+    const distance = el.scrollHeight - currentTop - el.clientHeight;
     const nearBottom = distance <= 80;
+
+    if (isProgrammaticSmoothScrollRef.current) {
+      if (nearBottom) {
+        clearSmoothScrollGuard();
+        isPinnedToBottomRef.current = true;
+        setShowScrollToBottom(false);
+        return;
+      }
+      // Cancel programmatic smooth-scroll suppression if the user manually scrolls upward.
+      if (currentTop < prevTop - 2) {
+        clearSmoothScrollGuard();
+      } else {
+        return;
+      }
+    }
+
     isPinnedToBottomRef.current = nearBottom;
     setShowScrollToBottom(!nearBottom && messages.length > 0);
-  }, [messages.length]);
+  }, [clearSmoothScrollGuard, messages.length]);
 
-  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
-    isPinnedToBottomRef.current = true;
-    setShowScrollToBottom(false);
-    const el = scrollRef.current;
-    if (el && typeof el.scrollTo === 'function') {
-      el.scrollTo({ top: el.scrollHeight, behavior });
-      return;
-    }
-    bottomRef.current?.scrollIntoView?.({ behavior, block: 'end' });
-  }, []);
+  const performScrollToBottom = useCallback(
+    (behavior: ScrollBehavior) => {
+      const el = scrollRef.current;
+      if (el && typeof el.scrollTo === 'function') {
+        const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+        if (behavior === 'smooth' && distance > 80) {
+          isProgrammaticSmoothScrollRef.current = true;
+          lastScrollTopRef.current = el.scrollTop;
+          if (smoothScrollTimerRef.current !== null) {
+            clearTimeout(smoothScrollTimerRef.current);
+          }
+          smoothScrollTimerRef.current = setTimeout(() => {
+            isProgrammaticSmoothScrollRef.current = false;
+            smoothScrollTimerRef.current = null;
+          }, 700);
+        } else {
+          clearSmoothScrollGuard();
+        }
+        el.scrollTo({ top: el.scrollHeight, behavior });
+        return;
+      }
+      clearSmoothScrollGuard();
+      bottomRef.current?.scrollIntoView?.({ behavior, block: 'end' });
+    },
+    [clearSmoothScrollGuard]
+  );
+
+  const scrollToBottom = useCallback(
+    (behavior: ScrollBehavior = 'smooth') => {
+      isPinnedToBottomRef.current = true;
+      setShowScrollToBottom(false);
+      performScrollToBottom(behavior);
+    },
+    [performScrollToBottom]
+  );
 
   useEffect(() => {
     const prevCount = prevMessageCountRef.current;
     prevMessageCountRef.current = messages.length;
 
-    if (messages.length > prevCount && lastMessage?.role === 'user') {
+    const wasStreaming = prevAutoScrollStreamingRef.current;
+    const prevLastStatus = prevLastStatusRef.current;
+    prevAutoScrollStreamingRef.current = isStreaming;
+    prevLastStatusRef.current = lastStatus;
+
+    const addedCount = messages.length - prevCount;
+    const userJustSentMessage =
+      addedCount > 0 &&
+      (lastMessage?.role === 'user' || (addedCount >= 2 && prevTailRole === 'user'));
+
+    if (userJustSentMessage) {
       isPinnedToBottomRef.current = true;
       setShowScrollToBottom(false);
     }
 
     if (isPinnedToBottomRef.current) {
-      const behavior: ScrollBehavior = isStreaming || prevCount === 0 ? 'auto' : 'smooth';
-      const el = scrollRef.current;
-      if (el && typeof el.scrollTo === 'function') {
-        el.scrollTo({
-          top: el.scrollHeight,
-          behavior,
-        });
-      } else {
-        bottomRef.current?.scrollIntoView?.({
-          behavior,
-          block: 'end',
-        });
+      const justFinishedStreaming =
+        (wasStreaming && !isStreaming) ||
+        (prevLastStatus === 'streaming' && lastStatus !== 'streaming');
+      if (justFinishedStreaming) {
+        setShowScrollToBottom(false);
       }
+      const prefersReducedMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const behavior: ScrollBehavior =
+        isStreaming ||
+        lastStatus === 'streaming' ||
+        justFinishedStreaming ||
+        prevCount === 0 ||
+        prefersReducedMotion
+          ? 'auto'
+          : 'smooth';
+      performScrollToBottom(behavior);
     }
-  }, [messages.length, lastMessage?.role, lastContent, isStreaming]);
+  }, [
+    messages.length,
+    lastMessage?.role,
+    prevTailRole,
+    lastContent,
+    lastStatus,
+    lastSearchStatus,
+    lastImageGenStatus,
+    lastGeneratedImageId,
+    isStreaming,
+    performScrollToBottom,
+  ]);
 
   useEffect(() => {
     if (!hasFeed) {
+      clearSmoothScrollGuard();
       isPinnedToBottomRef.current = true;
       setShowScrollToBottom(false);
       return;
@@ -949,7 +1052,7 @@ export function MessageList({
       observer.disconnect();
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [hasFeed]);
+  }, [hasFeed, clearSmoothScrollGuard]);
 
   useEffect(() => {
     const wasStreaming = prevStreamingRef.current;

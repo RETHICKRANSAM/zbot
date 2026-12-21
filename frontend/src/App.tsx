@@ -189,6 +189,46 @@ const DEFAULT_FEATURES: FeatureFlags = {
   export: false,
 };
 
+function createClientMessageId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `cid-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function normalizeLoadedMessages(
+  loaded: ChatMessage[],
+  activeMessageId?: string | null
+): ChatMessage[] {
+  return loaded.map((m) => {
+    if (m.status !== 'streaming' || (activeMessageId && m.id === activeMessageId)) {
+      return m;
+    }
+    const existingErr =
+      typeof m.metadata?.error_message === 'string' && m.metadata.error_message
+        ? m.metadata.error_message
+        : undefined;
+    const nextMetadata: ChatMessage['metadata'] = { ...(m.metadata || {}) };
+    if (nextMetadata.image_generation?.status === 'generating') {
+      delete nextMetadata.image_generation;
+    }
+    if (nextMetadata.web_search?.status === 'searching') {
+      nextMetadata.web_search = {
+        ...nextMetadata.web_search,
+        status: 'unavailable',
+        error: 'Web search was interrupted.',
+      };
+    }
+    nextMetadata.error_message =
+      existingErr || 'Response was interrupted before completion. Click Retry to continue.';
+    return {
+      ...m,
+      status: 'error',
+      metadata: nextMetadata,
+    };
+  });
+}
+
 export function App() {
   const { theme, setTheme, isDark } = useTheme();
 
@@ -237,6 +277,14 @@ export function App() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeStreamRef = useRef<{ conversationId: string; messageId: string } | null>(null);
   const activeConversationIdRef = useRef<string | null>(null);
+  const streamSeqRef = useRef(0);
+  const tempIdCounterRef = useRef(0);
+  const voiceRetryContextRef = useRef<Map<string, VoiceTranscribeResponse>>(new Map());
+  const retryTargetIdMapRef = useRef<Map<string, string>>(new Map());
+  const convsRequestSeqRef = useRef(0);
+  const convsAbortRef = useRef<AbortController | null>(null);
+  const convDetailRequestSeqRef = useRef(0);
+  const convDetailAbortRef = useRef<AbortController | null>(null);
   const handlingExpiredRef = useRef(false);
   const lastRefreshAttemptRef = useRef(0);
   activeConversationIdRef.current = activeConversationId;
@@ -365,6 +413,9 @@ export function App() {
 
   useEffect(() => {
     return () => {
+      abortControllerRef.current?.abort();
+      convsAbortRef.current?.abort();
+      convDetailAbortRef.current?.abort();
       stopAndCleanupVoice(false);
       stopPreviewVoice(false);
     };
@@ -403,7 +454,20 @@ export function App() {
           return;
         }
       }
+      streamSeqRef.current += 1;
+      convDetailRequestSeqRef.current += 1;
+      convsRequestSeqRef.current += 1;
       abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      activeStreamRef.current = null;
+      convDetailAbortRef.current?.abort();
+      convDetailAbortRef.current = null;
+      convsAbortRef.current?.abort();
+      convsAbortRef.current = null;
+      voiceRetryContextRef.current.clear();
+      retryTargetIdMapRef.current.clear();
+      setIsStreaming(false);
+      setRetryNotice(null);
       stopAndCleanupVoice(true);
       stopPreviewVoice(true);
       voiceAudioCacheRef.current.clear();
@@ -451,6 +515,20 @@ export function App() {
         }
       }
       if (!nextSession) {
+        streamSeqRef.current += 1;
+        convDetailRequestSeqRef.current += 1;
+        convsRequestSeqRef.current += 1;
+        abortControllerRef.current?.abort();
+        abortControllerRef.current = null;
+        activeStreamRef.current = null;
+        convDetailAbortRef.current?.abort();
+        convDetailAbortRef.current = null;
+        convsAbortRef.current?.abort();
+        convsAbortRef.current = null;
+        voiceRetryContextRef.current.clear();
+        retryTargetIdMapRef.current.clear();
+        setIsStreaming(false);
+        setRetryNotice(null);
         stopAndCleanupVoice(true);
         stopPreviewVoice(true);
         voiceAudioCacheRef.current.clear();
@@ -553,19 +631,38 @@ export function App() {
   const loadConversations = useCallback(
     async (q?: string) => {
       if (!token) return;
+      const requestSeq = ++convsRequestSeqRef.current;
+      convsAbortRef.current?.abort();
+      const controller = new AbortController();
+      convsAbortRef.current = controller;
       setConvsLoading(true);
       setConvsError(null);
       try {
-        const list = await listConversations(token, q);
+        const list = await listConversations(token, q, controller.signal);
+        if (controller.signal.aborted || convsRequestSeqRef.current !== requestSeq) {
+          return;
+        }
         setConversations(list);
       } catch (err) {
+        if (
+          controller.signal.aborted ||
+          convsRequestSeqRef.current !== requestSeq ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          return;
+        }
         if (err instanceof ApiError && err.status === 401) {
           void handleExpiredSession();
           return;
         }
         setConvsError(formatNetworkError(err, 'Failed to load chat history.'));
       } finally {
-        setConvsLoading(false);
+        if (convsAbortRef.current === controller) {
+          convsAbortRef.current = null;
+        }
+        if (convsRequestSeqRef.current === requestSeq) {
+          setConvsLoading(false);
+        }
       }
     },
     [token, handleExpiredSession]
@@ -583,38 +680,89 @@ export function App() {
     return () => clearTimeout(handle);
   }, [token, searchQuery, loadConversations]);
 
+  const abortActiveStreamOnLeave = useCallback(() => {
+    const active = activeStreamRef.current;
+    const controller = abortControllerRef.current;
+    if (!controller && !active) return;
+
+    streamSeqRef.current += 1;
+    abortControllerRef.current = null;
+    activeStreamRef.current = null;
+    controller?.abort();
+    setIsStreaming(false);
+    setRetryNotice(null);
+
+    if (token && active) {
+      void stopChatStream(token, active.conversationId, active.messageId).catch((err) => {
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+        }
+      });
+    }
+  }, [token, handleExpiredSession]);
+
   // 5. Select / load conversation messages
   const selectConversation = useCallback(
     async (conversationId: string) => {
       if (!token) return;
-      if (isStreaming) {
-        abortControllerRef.current?.abort();
-      }
+      abortActiveStreamOnLeave();
+      const requestSeq = ++convDetailRequestSeqRef.current;
+      convDetailAbortRef.current?.abort();
+      const controller = new AbortController();
+      convDetailAbortRef.current = controller;
+
       stopAndCleanupVoice(true);
       setPendingVoiceMeta(null);
       setWorkspaceMode('chat');
       setActiveConversationId(conversationId);
+      setMessages([]);
       setChatLoading(true);
       setChatError(null);
       setBannerError(null);
       try {
-        const detail = await getConversationDetail(token, conversationId);
-        if (activeConversationIdRef.current === conversationId) {
-          setMessages(detail.messages);
+        const detail = await getConversationDetail(token, conversationId, controller.signal);
+        if (
+          controller.signal.aborted ||
+          convDetailRequestSeqRef.current !== requestSeq ||
+          activeConversationIdRef.current !== conversationId
+        ) {
+          return;
         }
+        setMessages(normalizeLoadedMessages(detail.messages, activeStreamRef.current?.messageId));
       } catch (err) {
+        if (
+          controller.signal.aborted ||
+          convDetailRequestSeqRef.current !== requestSeq ||
+          (err instanceof DOMException && err.name === 'AbortError')
+        ) {
+          return;
+        }
+        if (err instanceof ApiError && err.status === 401) {
+          setChatError(formatNetworkError(err, 'Could not load conversation.'));
+          void handleExpiredSession();
+          return;
+        }
         setChatError(formatNetworkError(err, 'Could not load conversation.'));
       } finally {
-        setChatLoading(false);
+        if (convDetailAbortRef.current === controller) {
+          convDetailAbortRef.current = null;
+        }
+        if (convDetailRequestSeqRef.current === requestSeq) {
+          setChatLoading(false);
+        }
       }
     },
-    [token, isStreaming, stopAndCleanupVoice]
+    [token, abortActiveStreamOnLeave, stopAndCleanupVoice, handleExpiredSession]
   );
 
   const handleNewChat = useCallback(() => {
-    if (isStreaming) {
-      abortControllerRef.current?.abort();
-    }
+    abortActiveStreamOnLeave();
+    convDetailRequestSeqRef.current += 1;
+    convDetailAbortRef.current?.abort();
+    convDetailAbortRef.current = null;
+    setChatLoading(false);
+    voiceRetryContextRef.current.clear();
+    retryTargetIdMapRef.current.clear();
     stopAndCleanupVoice(true);
     setPendingVoiceMeta(null);
     setActiveConversationId(null);
@@ -622,7 +770,7 @@ export function App() {
     setChatError(null);
     setBannerError(null);
     setRetryNotice(null);
-  }, [isStreaming, stopAndCleanupVoice]);
+  }, [abortActiveStreamOnLeave, stopAndCleanupVoice]);
 
   const handleRenameConversation = async (id: string, title: string) => {
     if (!token) return;
@@ -632,6 +780,9 @@ export function App() {
 
   const handleDeleteConversation = async (id: string) => {
     if (!token) return;
+    if (activeStreamRef.current?.conversationId === id) {
+      abortActiveStreamOnLeave();
+    }
     await deleteConversation(token, id);
     setConversations((prev) => prev.filter((c) => c.id !== id));
     if (activeConversationId === id) {
@@ -689,7 +840,20 @@ export function App() {
   };
 
   const handleSignOut = async () => {
+    streamSeqRef.current += 1;
+    convDetailRequestSeqRef.current += 1;
+    convsRequestSeqRef.current += 1;
     abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    activeStreamRef.current = null;
+    convDetailAbortRef.current?.abort();
+    convDetailAbortRef.current = null;
+    convsAbortRef.current?.abort();
+    convsAbortRef.current = null;
+    voiceRetryContextRef.current.clear();
+    retryTargetIdMapRef.current.clear();
+    setIsStreaming(false);
+    setRetryNotice(null);
     stopAndCleanupVoice(true);
     stopPreviewVoice(true);
     voiceAudioCacheRef.current.clear();
@@ -1327,13 +1491,15 @@ export function App() {
     regenerate?: boolean;
     targetMessageId?: string;
   }) => {
-    if (!token || isStreaming) return;
+    if (!token || isStreaming || abortControllerRef.current) return;
     setBannerError(null);
     setRetryNotice(null);
     setChatError(null);
 
-    const tempUserId = `temp-user-${Date.now()}`;
-    const tempAssistantId = `temp-assistant-${Date.now()}`;
+    const nextSeq = ++tempIdCounterRef.current;
+    const stamp = `${Date.now()}-${nextSeq}`;
+    const tempUserId = `temp-user-${stamp}`;
+    const tempAssistantId = `temp-assistant-${stamp}`;
     const nowIso = new Date().toISOString();
 
     let currentAssistantId = tempAssistantId;
@@ -1345,6 +1511,12 @@ export function App() {
     let replaceAssistantId: string | undefined;
     let precedingUnsavedUserId: string | undefined;
     let voiceMetaToSend: VoiceTranscribeResponse | null = null;
+
+    let isPreMetaUserRetry = false;
+    let sendContent = options.content;
+    let sendRegenerate = Boolean(options.regenerate);
+    let sendTargetMessageId = options.targetMessageId;
+    let clientMessageId: string | undefined;
 
     if (options.regenerate) {
       if (
@@ -1359,12 +1531,20 @@ export function App() {
       const targetMsg = targetIdx >= 0 ? messages[targetIdx] : undefined;
 
       let precedingUserMsg: ChatMessage | undefined;
-      for (let i = Math.min(targetIdx - 1, messages.length - 1); i >= 0; i -= 1) {
+      const searchStart = targetIdx >= 0 ? targetIdx - 1 : messages.length - 1;
+      for (let i = Math.min(searchStart, messages.length - 1); i >= 0; i -= 1) {
         if (messages[i]?.role === 'user' && messages[i]?.content?.trim()) {
           precedingUserMsg = messages[i];
           break;
         }
       }
+
+      const targetClientMsgId =
+        typeof targetMsg?.metadata?.client_message_id === 'string'
+          ? targetMsg.metadata.client_message_id
+          : typeof precedingUserMsg?.metadata?.client_message_id === 'string'
+          ? precedingUserMsg.metadata.client_message_id
+          : undefined;
 
       const hasImageMeta = Boolean(
         targetMsg?.metadata?.generated_image || targetMsg?.metadata?.image_generation
@@ -1384,6 +1564,23 @@ export function App() {
         } else if (targetMsg && !targetMsg.id.startsWith('temp-assistant-')) {
           replaceAssistantId = targetMsg.id;
         }
+      } else if (precedingUserMsg?.id.startsWith('temp-user-')) {
+        isPreMetaUserRetry = true;
+        sendRegenerate = false;
+        sendContent = precedingUserMsg.content;
+        sendTargetMessageId = undefined;
+        clientMessageId = targetClientMsgId || createClientMessageId();
+        voiceMetaToSend = voiceRetryContextRef.current.get(clientMessageId) || null;
+      } else if (targetMsg?.id.startsWith('temp-assistant-')) {
+        const savedTargetId = retryTargetIdMapRef.current.get(targetMsg.id);
+        sendTargetMessageId = savedTargetId;
+        if (savedTargetId) {
+          retryTargetIdMapRef.current.set(tempAssistantId, savedTargetId);
+        }
+        clientMessageId = targetClientMsgId || createClientMessageId();
+      } else if (targetMsg && !targetMsg.id.startsWith('temp-assistant-')) {
+        retryTargetIdMapRef.current.set(tempAssistantId, targetMsg.id);
+        sendTargetMessageId = targetMsg.id;
       }
 
       setMessages((prev) => {
@@ -1391,8 +1588,24 @@ export function App() {
           ? prev.findIndex((m) => m.id === options.targetMessageId)
           : prev.length - 1;
         const sliced = idx >= 0 && prev[idx]?.role === 'assistant' ? prev.slice(0, idx) : prev;
+        const baseMessages =
+          isPreMetaUserRetry && precedingUserMsg
+            ? sliced.map((m) =>
+                m.id === precedingUserMsg.id
+                  ? {
+                      ...m,
+                      id: tempUserId,
+                      metadata: {
+                        ...m.metadata,
+                        ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
+                      },
+                      updated_at: nowIso,
+                    }
+                  : m
+              )
+            : sliced;
         return [
-          ...sliced,
+          ...baseMessages,
           {
             id: tempAssistantId,
             conversation_id: currentConvIdSnapshot || '',
@@ -1410,6 +1623,8 @@ export function App() {
                     prompt: imagePromptToGenerate,
                   },
                 }
+              : clientMessageId
+              ? { client_message_id: clientMessageId }
               : {},
             created_at: nowIso,
             updated_at: nowIso,
@@ -1419,11 +1634,17 @@ export function App() {
     } else {
       const userContent = (options.content || '').trim();
       if (!userContent) return;
+      sendContent = options.content;
+      sendRegenerate = false;
+      sendTargetMessageId = undefined;
+      clientMessageId = createClientMessageId();
       voiceMetaToSend = pendingVoiceMeta;
       setPendingVoiceMeta(null);
       setDraft('');
       if (imageFeatureEnabled && detectImageGenerationIntent(userContent)) {
         imagePromptToGenerate = userContent;
+      } else if (voiceMetaToSend) {
+        voiceRetryContextRef.current.set(clientMessageId, voiceMetaToSend);
       }
       setMessages((prev) => [
         ...prev,
@@ -1435,7 +1656,7 @@ export function App() {
           content: userContent,
           status: 'completed',
           model: null,
-          metadata: {},
+          metadata: { client_message_id: clientMessageId },
           created_at: nowIso,
           updated_at: nowIso,
         },
@@ -1456,26 +1677,39 @@ export function App() {
                   prompt: imagePromptToGenerate,
                 },
               }
-            : {},
+            : { client_message_id: clientMessageId },
           created_at: nowIso,
           updated_at: nowIso,
         },
       ]);
     }
 
+    const myStreamSeq = ++streamSeqRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    activeStreamRef.current = null;
+    setIsStreaming(true);
+
     if (imagePromptToGenerate) {
-      setIsStreaming(true);
       try {
         const shouldCreateUserMsg = !options.regenerate || Boolean(precedingUnsavedUserId);
-        const record = await generateImage(token, {
-          prompt: imagePromptToGenerate,
-          aspect_ratio: '1:1',
-          conversation_id: currentConvIdSnapshot,
-          model: imageModelOverride,
-          save_to_chat: true,
-          create_user_message: shouldCreateUserMsg,
-          replace_message_id: shouldCreateUserMsg ? undefined : replaceAssistantId,
-        });
+        const record = await generateImage(
+          token,
+          {
+            prompt: imagePromptToGenerate,
+            aspect_ratio: '1:1',
+            conversation_id: currentConvIdSnapshot,
+            model: imageModelOverride,
+            save_to_chat: true,
+            create_user_message: shouldCreateUserMsg,
+            replace_message_id: shouldCreateUserMsg ? undefined : replaceAssistantId,
+          },
+          controller.signal
+        );
+
+        if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) {
+          return;
+        }
 
         const resolvedConv = record.conversation;
         if (resolvedConv) {
@@ -1501,7 +1735,11 @@ export function App() {
 
         setMessages((prev) =>
           prev.map((m) => {
-            if ((m.id === tempUserId || (precedingUnsavedUserId && m.id === precedingUnsavedUserId)) && record.user_message) {
+            if (
+              (m.id === tempUserId ||
+                (precedingUnsavedUserId && m.id === precedingUnsavedUserId)) &&
+              record.user_message
+            ) {
               return record.user_message;
             }
             if (m.id === tempAssistantId) {
@@ -1512,8 +1750,20 @@ export function App() {
         );
         void loadConversations(searchQuery);
       } catch (err) {
-        if (err instanceof ApiError && err.status === 401) {
-          void handleExpiredSession();
+        if (streamSeqRef.current !== myStreamSeq) {
+          return;
+        }
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== tempAssistantId || m.status !== 'streaming') return m;
+              const nextMetadata: ChatMessage['metadata'] = { ...(m.metadata || {}) };
+              if (nextMetadata.image_generation?.status === 'generating') {
+                delete nextMetadata.image_generation;
+              }
+              return { ...m, status: 'stopped', metadata: nextMetadata };
+            })
+          );
           return;
         }
         const msgText =
@@ -1538,27 +1788,40 @@ export function App() {
               : m
           )
         );
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+          return;
+        }
       } finally {
-        setIsStreaming(false);
+        if (abortControllerRef.current === controller) {
+          setIsStreaming(false);
+          abortControllerRef.current = null;
+          activeStreamRef.current = null;
+        }
       }
       return;
     }
 
-    const controller = new AbortController();
-    abortControllerRef.current = controller;
-    activeStreamRef.current = null;
-    setIsStreaming(true);
-
     let bufferedDelta = '';
     let firstDeltaFlushed = false;
+    let sawTerminalCallback = false;
     let deltaRafId: number | null = null;
+    let deltaTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
-    const flushBufferedDelta = () => {
+    const clearDeltaTimers = () => {
       if (deltaRafId !== null && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(deltaRafId);
         deltaRafId = null;
       }
-      if (!bufferedDelta) return;
+      if (deltaTimeoutId !== null) {
+        clearTimeout(deltaTimeoutId);
+        deltaTimeoutId = null;
+      }
+    };
+
+    const flushBufferedDelta = () => {
+      clearDeltaTimers();
+      if (!bufferedDelta || streamSeqRef.current !== myStreamSeq) return;
       const chunk = bufferedDelta;
       bufferedDelta = '';
       setMessages((prev) =>
@@ -1573,9 +1836,10 @@ export function App() {
         token,
         {
           conversation_id: currentConvIdSnapshot,
-          content: options.content,
-          regenerate: options.regenerate,
-          target_message_id: options.targetMessageId,
+          content: sendContent,
+          regenerate: sendRegenerate ? true : undefined,
+          target_message_id: sendTargetMessageId,
+          ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
           web_search:
             (userSettings?.features || publicConfig?.features || DEFAULT_FEATURES).web_search
               ? webSearchEnabled
@@ -1597,6 +1861,11 @@ export function App() {
         },
         {
           onMeta: ({ conversation, user_message, assistant_message }) => {
+            if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+            if (clientMessageId) {
+              voiceRetryContextRef.current.delete(clientMessageId);
+            }
+            retryTargetIdMapRef.current.delete(tempAssistantId);
             currentAssistantId = assistant_message.id;
             activeStreamRef.current = {
               conversationId: conversation.id,
@@ -1615,10 +1884,16 @@ export function App() {
               })
             );
           },
-          onRetry: ({ attempt, max_attempts }) => {
+          onRetry: ({ attempt, max_attempts, reason, model }) => {
+            if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+            if (reason === 'model_fallback' && model) {
+              setRetryNotice(`Switching to fast model ${model}...`);
+              return;
+            }
             setRetryNotice(`Rate limited — retrying (${attempt}/${max_attempts})...`);
           },
           onSearchStatus: ({ status, message, queries, sources }) => {
+            if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === currentAssistantId
@@ -1642,6 +1917,7 @@ export function App() {
             );
           },
           onImageStatus: ({ status, image }) => {
+            if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === currentAssistantId
@@ -1653,7 +1929,7 @@ export function App() {
                           status === 'generating'
                             ? {
                                 status: 'generating',
-                                prompt: options.content || '',
+                                prompt: sendContent || '',
                               }
                             : undefined,
                         generated_image: image ?? m.metadata?.generated_image,
@@ -1664,11 +1940,26 @@ export function App() {
             );
           },
           onDelta: ({ text }) => {
+            if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+            if (!text) return;
             setRetryNotice(null);
             bufferedDelta += text;
             if (!firstDeltaFlushed || typeof requestAnimationFrame !== 'function') {
               firstDeltaFlushed = true;
               flushBufferedDelta();
+              return;
+            }
+            if (typeof document !== 'undefined' && document.hidden) {
+              if (deltaRafId !== null && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(deltaRafId);
+                deltaRafId = null;
+              }
+              if (deltaTimeoutId === null) {
+                deltaTimeoutId = setTimeout(() => {
+                  deltaTimeoutId = null;
+                  flushBufferedDelta();
+                }, 50);
+              }
               return;
             }
             if (deltaRafId === null) {
@@ -1677,8 +1968,20 @@ export function App() {
                 flushBufferedDelta();
               });
             }
+            if (deltaTimeoutId === null) {
+              deltaTimeoutId = setTimeout(() => {
+                deltaTimeoutId = null;
+                flushBufferedDelta();
+              }, 80);
+            }
           },
           onDone: ({ message }) => {
+            if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+            sawTerminalCallback = true;
+            if (clientMessageId) {
+              voiceRetryContextRef.current.delete(clientMessageId);
+            }
+            retryTargetIdMapRef.current.delete(tempAssistantId);
             flushBufferedDelta();
             setRetryNotice(null);
             setMessages((prev) =>
@@ -1687,6 +1990,8 @@ export function App() {
             void loadConversations(searchQuery);
           },
           onError: ({ message, partial_content }) => {
+            if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+            sawTerminalCallback = true;
             flushBufferedDelta();
             setRetryNotice(null);
             setMessages((prev) =>
@@ -1694,7 +1999,7 @@ export function App() {
                 m.id === currentAssistantId
                   ? {
                       ...m,
-                      content: partial_content ?? m.content,
+                      content: partial_content || m.content,
                       status: 'error',
                       metadata: { ...m.metadata, error_message: message },
                     }
@@ -1705,9 +2010,41 @@ export function App() {
         },
         controller.signal
       );
+
+      flushBufferedDelta();
+      if (streamSeqRef.current !== myStreamSeq) {
+        return;
+      }
+      if (controller.signal.aborted) {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === currentAssistantId && m.status === 'streaming'
+              ? { ...m, status: 'stopped' }
+              : m
+          )
+        );
+      } else if (!sawTerminalCallback) {
+        const incompleteMsg =
+          'Response stream ended unexpectedly before completion. Click Retry to continue.';
+        setBannerError(incompleteMsg);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === currentAssistantId && m.status === 'streaming'
+              ? {
+                  ...m,
+                  status: 'error',
+                  metadata: { ...m.metadata, error_message: incompleteMsg },
+                }
+              : m
+          )
+        );
+      }
     } catch (err) {
       flushBufferedDelta();
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      if (streamSeqRef.current !== myStreamSeq) {
+        return;
+      }
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
         setMessages((prev) =>
           prev.map((m) =>
             m.id === currentAssistantId && m.status === 'streaming'
@@ -1729,30 +2066,50 @@ export function App() {
               : m
           )
         );
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+          return;
+        }
       }
     } finally {
-      setIsStreaming(false);
-      setRetryNotice(null);
-      abortControllerRef.current = null;
-      activeStreamRef.current = null;
+      clearDeltaTimers();
+      if (abortControllerRef.current === controller) {
+        setIsStreaming(false);
+        setRetryNotice(null);
+        abortControllerRef.current = null;
+        activeStreamRef.current = null;
+      }
     }
   };
   runStreamRef.current = runStream;
 
   const handleStop = async () => {
     const active = activeStreamRef.current;
-    abortControllerRef.current?.abort();
+    const controller = abortControllerRef.current;
+    if (!controller && !active) return;
+    activeStreamRef.current = null;
+    controller?.abort();
     if (token && active) {
       try {
         const saved = await stopChatStream(token, active.conversationId, active.messageId);
+        if (activeConversationIdRef.current !== active.conversationId) {
+          return;
+        }
         setMessages((prev) =>
-          prev.map((m) =>
-            m.id === saved.message_id
-              ? { ...m, content: saved.content || m.content, status: 'stopped' }
-              : m
-          )
+          prev.map((m) => {
+            if (m.id !== saved.message_id) return m;
+            if (m.status === 'completed' || m.status === 'error') return m;
+            const nextStatus =
+              saved.status === 'completed' || saved.status === 'error'
+                ? saved.status
+                : 'stopped';
+            return { ...m, content: saved.content || m.content, status: nextStatus };
+          })
         );
-      } catch {
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+        }
         // Local abort already marks partial response as stopped
       }
     }

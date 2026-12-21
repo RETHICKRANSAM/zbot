@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import logging
 import time
 from collections import OrderedDict
@@ -331,6 +332,7 @@ class SupabaseUserDB:
         conversation_id: str,
         limit: int = 200,
     ) -> list[dict[str, Any]]:
+        # Fetch newest `limit` messages first so >200-message threads retain latest turns, then order chronologically.
         rows = await self._request(
             "GET",
             "messages",
@@ -339,11 +341,39 @@ class SupabaseUserDB:
                 "conversation_id": f"eq.{conversation_id}",
                 "user_id": f"eq.{user.id}",
                 "select": "id,conversation_id,user_id,role,content,status,model,metadata,created_at,updated_at",
-                "order": "created_at.asc",
+                "order": "created_at.desc",
                 "limit": str(limit),
             },
         )
-        return rows or []
+        result = list(rows or [])
+        if len(result) > 1 and str(result[0].get("created_at") or "") > str(result[-1].get("created_at") or ""):
+            result.reverse()
+        if limit > 0 and len(result) > limit:
+            result = result[-limit:]
+        return result
+
+    async def find_messages_by_client_message_id(
+        self,
+        user: AuthenticatedUser,
+        client_message_id: str,
+        conversation_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Look up existing messages tagged with metadata.client_message_id for idempotent retries."""
+        params: dict[str, str] = {
+            "user_id": f"eq.{user.id}",
+            "select": "id,conversation_id,user_id,role,content,status,model,metadata,created_at,updated_at",
+            "metadata": f"cs.{json.dumps({'client_message_id': client_message_id}, separators=(',', ':'))}",
+            "order": "created_at.asc",
+            "limit": "10",
+        }
+        if conversation_id:
+            params["conversation_id"] = f"eq.{conversation_id}"
+        rows = await self._request("GET", "messages", user, params=params)
+        return [
+            m
+            for m in (rows or [])
+            if isinstance(m.get("metadata"), dict) and m["metadata"].get("client_message_id") == client_message_id
+        ]
 
     async def create_message(
         self,

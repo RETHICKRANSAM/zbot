@@ -95,10 +95,11 @@ class Settings(BaseSettings):
     llm_default_temperature: float = Field(default=0.4, ge=0.0, le=2.0)
     llm_default_max_tokens: int = Field(default=2048, ge=64, le=32768)
     llm_timeout_seconds: float = Field(default=60.0, gt=1.0, le=300.0)
+    llm_first_token_timeout_seconds: float = Field(default=10.0, gt=0.01, le=120.0)
     llm_max_retries: int = Field(default=3, ge=0, le=10)
     llm_retry_base_delay_seconds: float = Field(default=1.0, ge=0.0, le=30.0)
     llm_context_window_messages: int = Field(default=20, ge=2, le=100)
-    llm_gemini_thinking_level: str = "minimal"
+    llm_gemini_thinking_level: str = "off"
     llm_default_system_prompt: str = (
         "You are Z Chatbot, a helpful, accurate, and honest AI assistant with universal multilingual and code-switching fluency. "
         "Understand and naturally match any language, script, transliteration, regional slang, or mixed-language style (such as Tanglish, Hinglish, Spanglish, or Taglish) while keeping technical terms intact. "

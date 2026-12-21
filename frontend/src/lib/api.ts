@@ -1,4 +1,5 @@
 import type {
+  ChatResponse,
   ChatStreamRequest,
   Conversation,
   ConversationDetail,
@@ -62,6 +63,32 @@ async function parseError(res: Response): Promise<ApiError> {
 const IS_REMOTE_HTTPS_BACKEND = API_BASE.startsWith('https://');
 const TRANSIENT_WAKE_STATUSES = new Set([502, 503, 504]);
 
+function createAbortError(): DOMException {
+  return new DOMException('Aborted', 'AbortError');
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  return new Promise<void>((resolve, reject) => {
+    let onAbort: (() => void) | null = null;
+    const timerId = setTimeout(() => {
+      if (signal && onAbort) {
+        signal.removeEventListener('abort', onAbort);
+      }
+      resolve();
+    }, ms);
+    if (signal) {
+      onAbort = () => {
+        clearTimeout(timerId);
+        reject(createAbortError());
+      };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
+}
+
 export function formatNetworkError(err: unknown, fallback = 'Request failed.'): string {
   if (err instanceof ApiError) {
     return err.message;
@@ -107,8 +134,9 @@ async function requestJson<T>(
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       res = await fetch(`${API_BASE}${path}`, { ...rest, headers });
-      if (attempt < maxAttempts && TRANSIENT_WAKE_STATUSES.has(res.status)) {
-        await new Promise((resolve) => setTimeout(resolve, 1200 * attempt));
+      if (attempt < maxAttempts && TRANSIENT_WAKE_STATUSES.has(res.status) && !rest.signal?.aborted) {
+        void res.body?.cancel().catch(() => {});
+        await sleepWithAbort(1200 * attempt, rest.signal ?? undefined);
         continue;
       }
       break;
@@ -116,7 +144,7 @@ async function requestJson<T>(
       if (attempt >= maxAttempts || rest.signal?.aborted) {
         throw err;
       }
-      await new Promise((resolve) => setTimeout(resolve, 1200 * attempt));
+      await sleepWithAbort(1200 * attempt, rest.signal ?? undefined);
     }
   }
 
@@ -148,9 +176,13 @@ export async function updateSettings(
   });
 }
 
-export async function listConversations(token: string, query?: string): Promise<Conversation[]> {
+export async function listConversations(
+  token: string,
+  query?: string,
+  signal?: AbortSignal
+): Promise<Conversation[]> {
   const qs = query && query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
-  return requestJson<Conversation[]>(`/api/conversations${qs}`, { token });
+  return requestJson<Conversation[]>(`/api/conversations${qs}`, { token, signal });
 }
 
 export async function createConversation(token: string, title = 'New Chat'): Promise<Conversation> {
@@ -163,10 +195,12 @@ export async function createConversation(token: string, title = 'New Chat'): Pro
 
 export async function getConversationDetail(
   token: string,
-  conversationId: string
+  conversationId: string,
+  signal?: AbortSignal
 ): Promise<ConversationDetail> {
   return requestJson<ConversationDetail>(`/api/conversations/${encodeURIComponent(conversationId)}`, {
     token,
+    signal,
   });
 }
 
@@ -201,18 +235,101 @@ export async function stopChatStream(
   });
 }
 
+export async function sendChat(
+  token: string,
+  payload: ChatStreamRequest,
+  signal?: AbortSignal
+): Promise<ChatResponse> {
+  return requestJson<ChatResponse>('/api/chat', {
+    method: 'POST',
+    token,
+    cache: 'no-store',
+    body: JSON.stringify(payload),
+    signal,
+  });
+}
+
+const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 35000;
+
+async function readChunkWithIdleTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  idleTimeoutMs: number,
+  signal: AbortSignal
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (signal.aborted) {
+    void reader.cancel().catch(() => {});
+    throw createAbortError();
+  }
+  const hasTimeout = Number.isFinite(idleTimeoutMs) && idleTimeoutMs > 0;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  let onAbort: (() => void) | null = null;
+  let timedOut = false;
+  let aborted = false;
+  const timeoutError = new ApiError(
+    504,
+    'stream_timeout',
+    'Response stalled while waiting for the server. Please retry.'
+  );
+  const racePromise = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      aborted = true;
+      if (timerId !== null) {
+        clearTimeout(timerId);
+        timerId = null;
+      }
+      reject(createAbortError());
+      void reader.cancel().catch(() => {});
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (hasTimeout) {
+      timerId = setTimeout(() => {
+        timedOut = true;
+        if (onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
+        reject(timeoutError);
+        if (!signal.aborted) {
+          void reader.cancel().catch(() => {});
+        }
+      }, idleTimeoutMs);
+    }
+  });
+  try {
+    const readPromise = reader.read();
+    readPromise.catch(() => {});
+    const result = await Promise.race([readPromise, racePromise]);
+    if (aborted || signal.aborted) {
+      throw createAbortError();
+    }
+    if (timedOut) {
+      throw timeoutError;
+    }
+    return result;
+  } finally {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
+    if (onAbort) {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
 export async function streamChat(
   token: string,
   payload: ChatStreamRequest,
   callbacks: StreamCallbacks,
-  signal: AbortSignal
+  signal: AbortSignal,
+  idleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS
 ): Promise<void> {
   let res!: Response;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
       res = await fetch(`${API_BASE}/api/chat/stream`, {
         method: 'POST',
+        cache: 'no-store',
         headers: {
+          Accept: 'text/event-stream',
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
@@ -220,7 +337,8 @@ export async function streamChat(
         signal,
       });
       if (attempt < 2 && TRANSIENT_WAKE_STATUSES.has(res.status) && !signal.aborted) {
-        await new Promise((resolve) => setTimeout(resolve, 900));
+        void res.body?.cancel().catch(() => {});
+        await sleepWithAbort(900, signal);
         continue;
       }
       break;
@@ -228,7 +346,7 @@ export async function streamChat(
       if (attempt >= 2 || signal.aborted || !(err instanceof TypeError)) {
         throw err;
       }
-      await new Promise((resolve) => setTimeout(resolve, 900));
+      await sleepWithAbort(900, signal);
     }
   }
 
@@ -264,7 +382,16 @@ export async function streamChat(
     if (dataLines.length === 0) return;
     sawAnyEvent = true;
     const rawData = dataLines.join('\n');
-    const parsed = JSON.parse(rawData);
+    let parsed: ReturnType<typeof JSON.parse>;
+    try {
+      parsed = JSON.parse(rawData);
+    } catch {
+      throw new ApiError(
+        502,
+        'stream_interrupted',
+        'Response stream received malformed data from the server. Click Retry to continue.'
+      );
+    }
 
     if (eventName === 'meta') callbacks.onMeta(parsed);
     else if (eventName === 'retry') callbacks.onRetry(parsed);
@@ -280,27 +407,38 @@ export async function streamChat(
     }
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) {
-      if (buffer.trim()) {
-        dispatchEvent(buffer);
+  try {
+    while (true) {
+      const { done, value } = await readChunkWithIdleTimeout(reader, idleTimeoutMs, signal);
+      if (done) {
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          for (const part of buffer.split(/\r?\n\r?\n/)) {
+            dispatchEvent(part);
+          }
+        }
+        if (sawAnyEvent && !sawTerminalEvent && !signal.aborted) {
+          throw new ApiError(
+            502,
+            'stream_interrupted',
+            'Response stream was interrupted before completion. Click Retry to continue.'
+          );
+        }
+        break;
       }
-      if (sawAnyEvent && !sawTerminalEvent && !signal.aborted) {
-        throw new ApiError(
-          502,
-          'stream_interrupted',
-          'Response stream was interrupted before completion. Click Retry to continue.'
-        );
-      }
-      break;
-    }
 
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split(/\r?\n\r?\n/);
-    buffer = parts.pop() || '';
-    for (const part of parts) {
-      dispatchEvent(part);
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split(/\r?\n\r?\n/);
+      buffer = parts.pop() || '';
+      for (const part of parts) {
+        dispatchEvent(part);
+      }
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore if reader lock was already released or stream errored
     }
   }
 }
@@ -315,12 +453,14 @@ export async function generateImage(
     save_to_chat?: boolean;
     create_user_message?: boolean;
     replace_message_id?: string | null;
-  }
+  },
+  signal?: AbortSignal
 ): Promise<ImageRecord> {
   return requestJson<ImageRecord>('/api/images/generate', {
     method: 'POST',
     token,
     body: JSON.stringify(payload),
+    signal,
   });
 }
 

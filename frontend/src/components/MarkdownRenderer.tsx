@@ -273,7 +273,7 @@ const MARKDOWN_COMPONENTS: Components = {
   code: MarkdownCode,
 };
 
-interface MarkdownRendererProps {
+export interface MarkdownRendererProps {
   content: string;
   isStreaming?: boolean;
 }
@@ -298,6 +298,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
 
   return (
     <div
+      data-streaming={isStreaming && content ? 'true' : undefined}
       className={`prose-container text-[15px] leading-[1.75] break-words space-y-4 text-[var(--text-primary)] ${streamingCursorClasses}`}
     >
       <ReactMarkdown

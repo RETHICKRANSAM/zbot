@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from contextvars import ContextVar
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
@@ -9,6 +10,23 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = logging.getLogger("zchatbot.errors")
+
+_request_id_ctx: ContextVar[str | None] = ContextVar("zchatbot_request_id", default=None)
+
+
+def get_request_id() -> str | None:
+    """Return the active HTTP request correlation ID if bound."""
+    return _request_id_ctx.get()
+
+
+def set_request_id(request_id: str | None) -> Any:
+    """Bind a correlation ID into the active async ContextVar and return its reset token."""
+    return _request_id_ctx.set(request_id)
+
+
+def reset_request_id(token: Any) -> None:
+    """Restore the previous correlation ID ContextVar value."""
+    _request_id_ctx.reset(token)
 
 
 class AppError(Exception):
@@ -81,7 +99,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
         # Log only route metadata and exception type — never request bodies, tokens, or message text.
         logger.error(
-            "Unhandled server error on %s %s: %s",
+            "Unhandled server error [correlation_id=%s] on %s %s: %s",
+            get_request_id() or "-",
             request.method,
             request.url.path,
             type(exc).__name__,

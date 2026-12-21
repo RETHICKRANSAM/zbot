@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
+import random
 import re
 import threading
+import time
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -18,7 +21,7 @@ from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 
 from app.config import ResolvedProvider, Settings
-from app.middleware.errors import AppError
+from app.middleware.errors import AppError, get_request_id
 from app.services.multilingual_service import (
     MULTILINGUAL_FOLLOWUP_PATTERN,
     MULTILINGUAL_GREETING_PATTERN,
@@ -173,6 +176,7 @@ class LLMStreamEvent:
     search_queries: tuple[str, ...] = ()
     sources: tuple[dict[str, Any], ...] = ()
     search_error: str | None = None
+    model: str | None = None
 
 
 def _parse_retry_after(header_value: str | None, fallback_delay: float) -> float:
@@ -183,6 +187,31 @@ def _parse_retry_after(header_value: str | None, fallback_delay: float) -> float
         return max(0.0, min(parsed, 15.0))
     except ValueError:
         return fallback_delay
+
+
+def _compute_backoff_with_jitter(base_delay: float, attempt: int, max_cap: float = 3.0) -> float:
+    """Compute bounded exponential backoff with equal jitter (never exceeding max_cap)."""
+    if base_delay <= 0:
+        return 0.0
+    cap = min(max_cap, float(base_delay) * (2**max(0, attempt)))
+    half = cap * 0.5
+    return round(half + random.uniform(0.0, half), 4)
+
+
+def _extract_upstream_request_id(exc: Any) -> str | None:
+    """Extract safe upstream correlation/request ID header from a Gemini/HTTP exception if present."""
+    resp = getattr(exc, "response", None)
+    headers = getattr(resp, "headers", None) if resp is not None else None
+    if not headers:
+        return None
+    try:
+        for hdr in ("x-request-id", "x-goog-request-id", "x-guploader-uploadid"):
+            val = headers.get(hdr)
+            if isinstance(val, str) and val.strip():
+                return val.strip()[:64]
+    except Exception:
+        pass
+    return None
 
 
 def _extract_safe_error_message(raw_body: bytes, default_msg: str) -> str:
@@ -228,11 +257,37 @@ def _sanitize_source_url(raw_uri: Any) -> tuple[str, str] | None:
     return cleaned, domain
 
 
-def model_supports_google_search(model: str) -> bool:
-    """Check whether a Gemini model supports Google Search Grounding."""
+def _normalize_gemini_model_name(model: str) -> str:
+    """Normalize a Gemini model identifier by stripping common provider/path prefixes."""
     normalized = (model or "").strip().lower()
     if normalized.startswith("models/"):
         normalized = normalized[7:]
+    elif normalized.startswith("google/"):
+        normalized = normalized[7:]
+    return normalized
+
+
+def _is_gemini_chat_model(model: str) -> bool:
+    """Return True if the model name refers to a Gemini text/chat model (not TTS/image/embedding)."""
+    normalized = _normalize_gemini_model_name(model)
+    if not normalized:
+        return False
+    if any(pat in normalized for pat in UNSUPPORTED_GROUNDING_MODEL_PATTERNS):
+        return False
+    return normalized.startswith("gemini") or "helium" in normalized
+
+
+def _gemini_supports_temperature(model: str) -> bool:
+    """Omit deprecated temperature for gemini-3.5*, gemini-4*, and gemini-helium models."""
+    normalized = _normalize_gemini_model_name(model)
+    if not normalized:
+        return True
+    return not normalized.startswith(("gemini-3.5", "gemini-4", "gemini-helium"))
+
+
+def model_supports_google_search(model: str) -> bool:
+    """Check whether a Gemini model supports Google Search Grounding."""
+    normalized = _normalize_gemini_model_name(model)
     if not normalized:
         return False
     if any(pat in normalized for pat in UNSUPPORTED_GROUNDING_MODEL_PATTERNS):
@@ -392,8 +447,40 @@ def classify_gemini_api_error(
             safe_log_detail=safe_detail,
         )
 
-    # 5. Unsupported model or tool error
-    if code in {400, 404} or api_status in {"NOT_FOUND", "INVALID_ARGUMENT"}:
+    # 5. Request timeout (HTTP 408) -> retryable transient timeout
+    if code == 408 or api_status in {"REQUEST_TIMEOUT", "TIMEOUT"}:
+        return GeminiErrorClassification(
+            category="request_timeout",
+            http_code=code if code == 408 else 408,
+            api_status=api_status,
+            should_retry=True,
+            search_status="unavailable",
+            user_message=(
+                "Web search timed out upstream. Please try again shortly."
+                if for_search
+                else "The Gemini request timed out upstream. Please try again shortly."
+            ),
+            safe_log_detail=safe_detail,
+        )
+
+    # 6. Model or endpoint not found (HTTP 404) -> do NOT retry blindly
+    if code == 404 or api_status == "NOT_FOUND":
+        return GeminiErrorClassification(
+            category="unsupported_model",
+            http_code=404 if code != 404 else code,
+            api_status=api_status,
+            should_retry=False,
+            search_status="unavailable",
+            user_message=(
+                "Web search temporarily unavailable (selected Gemini model or endpoint was not found)."
+                if for_search
+                else "The selected Gemini model or endpoint was not found."
+            ),
+            safe_log_detail=safe_detail,
+        )
+
+    # 7. Unsupported model/tool argument or invalid request (HTTP 400) -> do NOT retry
+    if code == 400 or api_status == "INVALID_ARGUMENT":
         if any(tok in lower_msg for tok in ("not found", "not supported", "google_search", "search", "tool", "model")):
             return GeminiErrorClassification(
                 category="unsupported_model",
@@ -422,8 +509,24 @@ def classify_gemini_api_error(
             safe_log_detail=safe_detail,
         )
 
-    # 6. Transient upstream overload / server failure -> eligible for exponential backoff
-    if code in {500, 502, 503, 504} or api_status in {"UNAVAILABLE", "INTERNAL", "DEADLINE_EXCEEDED"}:
+    # 8. Internal server failure (HTTP 500) -> bounded retry
+    if code == 500 or api_status == "INTERNAL":
+        return GeminiErrorClassification(
+            category="transient_unavailable",
+            http_code=code,
+            api_status=api_status,
+            should_retry=True,
+            search_status="unavailable",
+            user_message=(
+                "Web search encountered a temporary server error. Please try again shortly."
+                if for_search
+                else "The Gemini AI service encountered a temporary internal error. Please try again shortly."
+            ),
+            safe_log_detail=safe_detail,
+        )
+
+    # 9. Temporary service / gateway / deadline errors (HTTP 502/503/504) -> bounded jittered retry
+    if code in {502, 503, 504} or api_status in {"UNAVAILABLE", "DEADLINE_EXCEEDED"}:
         return GeminiErrorClassification(
             category="transient_unavailable",
             http_code=code,
@@ -580,6 +683,8 @@ def _default_genai_client_factory(
         http_options=genai_types.HttpOptions(
             api_version="v1beta",
             timeout=timeout_ms,
+            # Disable SDK inner retries so LLMService keeps a single jittered retry layer
+            # that honors stop_event cancellation and fast-model fallback without multiplying attempts.
             retry_options=genai_types.HttpRetryOptions(attempts=1),
         ),
     )
@@ -592,9 +697,42 @@ def _default_genai_client_factory(
         return bucket.setdefault(cache_key, client)
 
 
+async def close_cached_genai_clients() -> None:
+    """Close and clear all cached google.genai.Client instances on application shutdown."""
+    with _GENAI_CLIENT_LOCK:
+        clients_to_close: list[genai.Client] = []
+        for bucket in _GENAI_LOOP_CLIENTS.values():
+            clients_to_close.extend(bucket.values())
+        _GENAI_LOOP_CLIENTS.clear()
+        clients_to_close.extend(_GENAI_FALLBACK_CLIENTS.values())
+        _GENAI_FALLBACK_CLIENTS.clear()
+
+    seen_ids: set[int] = set()
+    for client in clients_to_close:
+        obj_id = id(client)
+        if obj_id in seen_ids:
+            continue
+        seen_ids.add(obj_id)
+
+        aio = getattr(client, "aio", None)
+        aclose = getattr(aio, "aclose", None) if aio is not None else None
+        if callable(aclose):
+            try:
+                await aclose()
+            except Exception as exc:
+                logger.debug("Ignoring error closing async genai client: %s", type(exc).__name__)
+
+        sync_close = getattr(client, "close", None)
+        if callable(sync_close):
+            try:
+                sync_close()
+            except Exception as exc:
+                logger.debug("Ignoring error closing sync genai client: %s", type(exc).__name__)
+
+
 def _build_gemini_thinking_config(model: str, level: str) -> genai_types.ThinkingConfig | None:
     """Select the fastest safe ThinkingConfig supported by each Gemini model generation."""
-    model_lower = (model or "").strip().lower()
+    model_lower = _normalize_gemini_model_name(model)
     level_norm = (level or "").strip().lower()
 
     if level_norm in {"off", "none", "disabled"}:
@@ -602,8 +740,13 @@ def _build_gemini_thinking_config(model: str, level: str) -> genai_types.Thinkin
             return genai_types.ThinkingConfig(thinking_budget=0)
         return None
 
-    chosen = level_norm if level_norm in {"minimal", "low", "medium", "high"} else "minimal"
-    if "gemini-3" in model_lower:
+    chosen = level_norm if level_norm in {"minimal", "low", "medium", "high", "xhigh"} else "minimal"
+    if (
+        "gemini-3" in model_lower
+        or "gemini-4" in model_lower
+        or model_lower.endswith("-latest")
+        or "helium" in model_lower
+    ):
         if "pro" in model_lower and chosen == "minimal":
             chosen = "low"
         return genai_types.ThinkingConfig(thinking_level=chosen)
@@ -613,6 +756,100 @@ def _build_gemini_thinking_config(model: str, level: str) -> genai_types.Thinkin
         if chosen == "low":
             return genai_types.ThinkingConfig(thinking_budget=512)
     return None
+
+
+_STOP_SENTINEL = object()
+
+
+class _StopRace:
+    """Race async operations cleanly against a shared stop_event.wait() watcher."""
+
+    def __init__(self, stop_event: asyncio.Event | None) -> None:
+        self.stop_event = stop_event
+        self._stop_task: asyncio.Task[bool] | None = None
+
+    def _ensure_stop_task(self) -> asyncio.Task[bool] | None:
+        if self.stop_event is None:
+            return None
+        if self._stop_task is None:
+            self._stop_task = asyncio.create_task(self.stop_event.wait())
+        return self._stop_task
+
+    async def close(self) -> None:
+        if self._stop_task is not None:
+            if not self._stop_task.done():
+                self._stop_task.cancel()
+            await asyncio.gather(self._stop_task, return_exceptions=True)
+            self._stop_task = None
+
+    async def run(
+        self,
+        coro: Any,
+        *,
+        timeout: float | None = None,
+        on_discard: Callable[[Any], Any] | None = None,
+    ) -> Any:
+        if self.stop_event is None:
+            if timeout is None:
+                return await coro
+            return await asyncio.wait_for(coro, timeout=timeout)
+
+        if self.stop_event.is_set():
+            if inspect.iscoroutine(coro):
+                coro.close()
+            return _STOP_SENTINEL
+
+        stop_task = self._ensure_stop_task()
+        assert stop_task is not None
+        op_task = asyncio.ensure_future(coro)
+        try:
+            done, _ = await asyncio.wait(
+                {op_task, stop_task},
+                timeout=timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done:
+                if not op_task.done():
+                    op_task.cancel()
+                await asyncio.gather(op_task, return_exceptions=True)
+                raise asyncio.TimeoutError()
+
+            if stop_task in done and self.stop_event.is_set():
+                if not op_task.done():
+                    op_task.cancel()
+                await asyncio.gather(op_task, return_exceptions=True)
+                if (
+                    on_discard is not None
+                    and op_task.done()
+                    and not op_task.cancelled()
+                    and op_task.exception() is None
+                ):
+                    try:
+                        discard_res = on_discard(op_task.result())
+                        if inspect.isawaitable(discard_res):
+                            await discard_res
+                    except Exception:
+                        pass
+                return _STOP_SENTINEL
+        except BaseException:
+            if not op_task.done():
+                op_task.cancel()
+            await asyncio.gather(op_task, return_exceptions=True)
+            if (
+                on_discard is not None
+                and op_task.done()
+                and not op_task.cancelled()
+                and op_task.exception() is None
+            ):
+                try:
+                    discard_res = on_discard(op_task.result())
+                    if inspect.isawaitable(discard_res):
+                        await discard_res
+                except Exception:
+                    pass
+            raise
+
+        return op_task.result()
 
 
 async def _wait_with_stop(delay: float, stop_event: asyncio.Event | None) -> bool:
@@ -741,32 +978,51 @@ class LLMService:
             )
 
         timeout_seconds = self.settings.llm_timeout_seconds
+        first_token_timeout = min(
+            timeout_seconds,
+            float(getattr(self.settings, "llm_first_token_timeout_seconds", 10.0)),
+        )
         client = self.genai_client_factory(api_key, int(timeout_seconds * 1000))
         max_retries = self.settings.llm_max_retries
         base_delay = self.settings.llm_retry_base_delay_seconds
+
+        def _pick_fast_fallback_model(current_model: str, tried: set[str]) -> str | None:
+            # Never auto-replace the active default model itself; only fail over from secondary models back to default.
+            default_m = (self.settings.llm_default_model or "").strip()
+            if (
+                default_m
+                and _is_gemini_chat_model(default_m)
+                and default_m != current_model
+                and default_m not in tried
+            ):
+                return default_m
+            return None
+
+        active_model = (model or "").strip() or self.settings.llm_default_model
+        tried_models: set[str] = {active_model}
 
         # Gate Google Search strictly to queries that actually need real-time web information.
         query_needs_search = enable_web_search and should_use_google_search(
             latest_user_prompt, prior_used_search=prior_used_search
         )
-        model_supports_search = model_supports_google_search(model)
+        model_supports_search = model_supports_google_search(active_model)
 
         use_search_tool = bool(query_needs_search and model_supports_search)
         search_failure_status: str | None = None
         search_failure_reason: str | None = None
         fallback_attempted = False
         thinking_config = _build_gemini_thinking_config(
-            model,
-            getattr(self.settings, "llm_gemini_thinking_level", "minimal"),
+            active_model,
+            getattr(self.settings, "llm_gemini_thinking_level", "off"),
         )
         thinking_fallback_attempted = False
 
         if query_needs_search and not model_supports_search:
             search_failure_status = "unavailable"
             search_failure_reason = (
-                f"Web search temporarily unavailable (model '{model}' does not support Google Search Grounding)."
+                f"Web search temporarily unavailable (model '{active_model}' does not support Google Search Grounding)."
             )
-            logger.warning("Configured Gemini model %s does not support Google Search Grounding", model)
+            logger.warning("Configured Gemini model %s does not support Google Search Grounding", active_model)
             yield LLMStreamEvent(
                 type="search_status",
                 search_status=search_failure_status,
@@ -779,49 +1035,62 @@ class LLMService:
                 text="Searching the web...",
             )
 
+        async def _close_genai_stream(stream_obj: Any) -> None:
+            aclose = getattr(stream_obj, "aclose", None)
+            if callable(aclose):
+                await aclose()
+
+        stop_race = _StopRace(stop_event)
         attempt = 0
-        while True:
-            if stop_event and stop_event.is_set():
-                yield LLMStreamEvent(type="done", finish_reason="stopped")
-                return
+        total_retries = 0
+        try:
+            while True:
+                if stop_event and stop_event.is_set():
+                    yield LLMStreamEvent(type="done", finish_reason="stopped", model=active_model)
+                    return
 
-            system_text = "\n\n".join(base_system_parts)
-            if use_search_tool:
-                system_text = f"{system_text}{WEB_SEARCH_SYSTEM_ADDENDUM}".strip()
-            elif search_failure_reason:
-                fallback_note = SEARCH_FALLBACK_SYSTEM_ADDENDUM.format(reason=search_failure_reason)
-                system_text = f"{system_text}{fallback_note}".strip()
+                attempt_start = time.monotonic()
 
-            tools = [genai_types.Tool(google_search=genai_types.GoogleSearch())] if use_search_tool else None
-            config_kwargs: dict[str, Any] = {
-                "system_instruction": system_text or None,
-                "temperature": temperature,
-                "max_output_tokens": max_tokens,
-                "tools": tools,
-            }
-            if thinking_config is not None:
-                config_kwargs["thinking_config"] = thinking_config
-            config = genai_types.GenerateContentConfig(**config_kwargs)
+                system_text = "\n\n".join(base_system_parts)
+                if use_search_tool:
+                    system_text = f"{system_text}{WEB_SEARCH_SYSTEM_ADDENDUM}".strip()
+                elif search_failure_reason:
+                    fallback_note = SEARCH_FALLBACK_SYSTEM_ADDENDUM.format(reason=search_failure_reason)
+                    system_text = f"{system_text}{fallback_note}".strip()
 
-            emitted_any_delta = False
-            seen_uris: set[str] = set()
-            sources: list[dict[str, Any]] = []
-            seen_queries: set[str] = set()
-            queries: list[str] = []
-            finish_reason: str | None = None
+                tools = [genai_types.Tool(google_search=genai_types.GoogleSearch())] if use_search_tool else None
+                config_kwargs: dict[str, Any] = {
+                    "system_instruction": system_text or None,
+                    "max_output_tokens": max_tokens,
+                    "tools": tools,
+                }
+                if _gemini_supports_temperature(active_model):
+                    config_kwargs["temperature"] = temperature
+                if thinking_config is not None:
+                    config_kwargs["thinking_config"] = thinking_config
+                config = genai_types.GenerateContentConfig(**config_kwargs)
 
-            try:
-                stream = await asyncio.wait_for(
-                    client.aio.models.generate_content_stream(
-                        model=model,
-                        contents=contents,
-                        config=config,
-                    ),
-                    timeout=timeout_seconds,
-                )
+                emitted_any_delta = False
+                seen_uris: set[str] = set()
+                sources: list[dict[str, Any]] = []
+                seen_queries: set[str] = set()
+                queries: list[str] = []
+                finish_reason: str | None = None
+                has_fast_fallback = _pick_fast_fallback_model(active_model, tried_models) is not None
+                initial_deadline = first_token_timeout if has_fast_fallback else timeout_seconds
+                stream_iter: Any = None
 
-                async for chunk in stream:
-                    if stop_event and stop_event.is_set():
+                try:
+                    stream = await stop_race.run(
+                        client.aio.models.generate_content_stream(
+                            model=active_model,
+                            contents=contents,
+                            config=config,
+                        ),
+                        timeout=initial_deadline,
+                        on_discard=_close_genai_stream,
+                    )
+                    if stream is _STOP_SENTINEL:
                         yield LLMStreamEvent(
                             type="done",
                             finish_reason="stopped",
@@ -833,168 +1102,300 @@ class LLMService:
                             search_queries=tuple(queries),
                             sources=tuple(sources),
                             search_error=search_failure_reason,
+                            model=active_model,
                         )
                         return
 
-                    if use_search_tool:
-                        grounding_changed = _extract_grounding_from_response(
-                            chunk, seen_uris, sources, seen_queries, queries
-                        )
-                        if grounding_changed:
+                    stream_iter = stream.__aiter__()
+                    while True:
+                        chunk_deadline = initial_deadline if not emitted_any_delta else min(timeout_seconds, 30.0)
+                        try:
+                            chunk = await stop_race.run(
+                                stream_iter.__anext__(),
+                                timeout=chunk_deadline,
+                            )
+                        except StopAsyncIteration:
+                            break
+
+                        if chunk is _STOP_SENTINEL or (stop_event and stop_event.is_set()):
                             yield LLMStreamEvent(
-                                type="search_status",
-                                search_status="grounded",
-                                text="Web search completed.",
+                                type="done",
+                                finish_reason="stopped",
+                                search_status=(
+                                    "grounded"
+                                    if (sources or queries)
+                                    else (search_failure_status or "direct")
+                                ),
                                 search_queries=tuple(queries),
                                 sources=tuple(sources),
+                                search_error=search_failure_reason,
+                                model=active_model,
                             )
+                            return
 
-                    delta_text, chunk_finish = _extract_gemini_text_and_finish(chunk)
-                    if chunk_finish:
-                        finish_reason = chunk_finish
-                    if delta_text:
-                        emitted_any_delta = True
-                        yield LLMStreamEvent(type="delta", text=delta_text)
+                        if use_search_tool:
+                            grounding_changed = _extract_grounding_from_response(
+                                chunk, seen_uris, sources, seen_queries, queries
+                            )
+                            if grounding_changed:
+                                yield LLMStreamEvent(
+                                    type="search_status",
+                                    search_status="grounded",
+                                    text="Web search completed.",
+                                    search_queries=tuple(queries),
+                                    sources=tuple(sources),
+                                )
 
-                final_search_status = (
-                    "grounded"
-                    if (sources or queries)
-                    else (search_failure_status or "direct")
-                )
-                yield LLMStreamEvent(
-                    type="done",
-                    finish_reason=finish_reason or "stop",
-                    search_status=final_search_status,
-                    search_queries=tuple(queries),
-                    sources=tuple(sources),
-                    search_error=search_failure_reason,
-                )
-                return
+                        delta_text, chunk_finish = _extract_gemini_text_and_finish(chunk)
+                        if chunk_finish:
+                            finish_reason = chunk_finish
+                        if delta_text:
+                            emitted_any_delta = True
+                            yield LLMStreamEvent(type="delta", text=delta_text)
 
-            except genai_errors.APIError as exc:
-                info = classify_gemini_api_error(exc, for_search=use_search_tool)
-                logger.warning(
-                    "Gemini API error: model=%s http_code=%s api_status=%s category=%s search_tool=%s detail=%s",
-                    model,
-                    info.http_code,
-                    info.api_status,
-                    info.category,
-                    use_search_tool,
-                    info.safe_log_detail,
-                )
+                    final_search_status = (
+                        "grounded"
+                        if (sources or queries)
+                        else (search_failure_status or "direct")
+                    )
+                    yield LLMStreamEvent(
+                        type="done",
+                        finish_reason=finish_reason or "stop",
+                        search_status=final_search_status,
+                        search_queries=tuple(queries),
+                        sources=tuple(sources),
+                        search_error=search_failure_reason,
+                        model=active_model,
+                    )
+                    return
 
-                if info.category == "auth_error":
+                except genai_errors.APIError as exc:
+                    info = classify_gemini_api_error(exc, for_search=use_search_tool)
+                    duration_ms = (time.monotonic() - attempt_start) * 1000.0
+                    logger.warning(
+                        "Gemini API error: correlation_id=%s upstream_request_id=%s model=%s "
+                        "exc_type=%s http_code=%s api_status=%s category=%s duration_ms=%.1f "
+                        "retry_count=%s/%s search_tool=%s detail=%s",
+                        get_request_id() or "-",
+                        _extract_upstream_request_id(exc) or "-",
+                        active_model,
+                        type(exc).__name__,
+                        info.http_code,
+                        info.api_status or "-",
+                        info.category,
+                        duration_ms,
+                        total_retries,
+                        max_retries,
+                        use_search_tool,
+                        info.safe_log_detail,
+                    )
+
+                    if info.category == "auth_error":
+                        raise AppError(
+                            status_code=502,
+                            code="llm_auth_error",
+                            message=info.user_message,
+                        ) from exc
+
+                    if (
+                        info.http_code == 400
+                        and thinking_config is not None
+                        and not thinking_fallback_attempted
+                        and not emitted_any_delta
+                    ):
+                        thinking_fallback_attempted = True
+                        thinking_config = None
+                        continue
+
+                    if not emitted_any_delta and (
+                        info.should_retry or info.category == "unsupported_model"
+                    ):
+                        next_fallback = _pick_fast_fallback_model(active_model, tried_models)
+                        if next_fallback is not None:
+                            tried_models.add(next_fallback)
+                            logger.warning(
+                                "Switching Gemini model [correlation_id=%s]: %s -> %s (reason=%s)",
+                                get_request_id() or "-",
+                                active_model,
+                                next_fallback,
+                                info.category,
+                            )
+                            active_model = next_fallback
+                            thinking_config = _build_gemini_thinking_config(
+                                active_model,
+                                getattr(self.settings, "llm_gemini_thinking_level", "off"),
+                            )
+                            thinking_fallback_attempted = False
+                            use_search_tool = bool(
+                                query_needs_search and model_supports_google_search(active_model) and not fallback_attempted
+                            )
+                            yield LLMStreamEvent(
+                                type="retry",
+                                attempt=1,
+                                max_attempts=max_retries,
+                                retry_after=0.0,
+                                reason="model_fallback",
+                                model=active_model,
+                            )
+                            attempt = 0
+                            continue
+
+                    # Retry ONLY transient errors (408/429 burst/5xx), never quota exhaustion, auth, permission, or invalid request
+                    if info.should_retry and attempt < max_retries and not emitted_any_delta:
+                        delay = _compute_backoff_with_jitter(base_delay, attempt, max_cap=3.0)
+                        retry_reason = (
+                            "rate_limit"
+                            if info.category == "rate_limited"
+                            else ("timeout" if info.category == "request_timeout" else "upstream_unavailable")
+                        )
+                        total_retries += 1
+                        yield LLMStreamEvent(
+                            type="retry",
+                            attempt=attempt + 1,
+                            max_attempts=max_retries,
+                            retry_after=delay,
+                            reason=retry_reason,
+                        )
+                        stopped = await _wait_with_stop(delay, stop_event)
+                        if stopped:
+                            yield LLMStreamEvent(type="done", finish_reason="stopped", model=active_model)
+                            return
+                        attempt += 1
+                        continue
+
+                    # Search Grounding failed (quota exhausted, billing restricted, permission denied, unsupported, or transient search error):
+                    # fall back cleanly once without the GoogleSearch tool so ordinary Gemini inference still works.
+                    if use_search_tool and not fallback_attempted and not emitted_any_delta:
+                        fallback_attempted = True
+                        use_search_tool = False
+                        search_failure_status = info.search_status
+                        search_failure_reason = info.user_message
+                        yield LLMStreamEvent(
+                            type="search_status",
+                            search_status=search_failure_status,
+                            search_error=search_failure_reason,
+                        )
+                        attempt = 0
+                        continue
+
+                    if info.category in {"rate_limited", "quota_exhausted"}:
+                        raise AppError(
+                            status_code=429,
+                            code="llm_rate_limited",
+                            message=info.user_message,
+                        ) from exc
+
+                    if info.category == "request_timeout":
+                        raise AppError(
+                            status_code=504,
+                            code="llm_timeout",
+                            message=info.user_message,
+                        ) from exc
+
+                    raise AppError(
+                        status_code=400 if info.http_code < 500 else 502,
+                        code="llm_request_error",
+                        message=info.user_message,
+                    ) from exc
+
+                except (asyncio.TimeoutError, httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError, OSError) as exc:
+                    duration_ms = (time.monotonic() - attempt_start) * 1000.0
+                    is_timeout = isinstance(exc, (asyncio.TimeoutError, httpx.TimeoutException))
+                    logger.warning(
+                        "Gemini network/timeout error: correlation_id=%s model=%s exc_type=%s "
+                        "http_code=%s duration_ms=%.1f retry_count=%s/%s search_tool=%s detail=%s",
+                        get_request_id() or "-",
+                        active_model,
+                        type(exc).__name__,
+                        504 if is_timeout else 502,
+                        duration_ms,
+                        total_retries,
+                        max_retries,
+                        use_search_tool,
+                        _sanitize_error_detail(str(exc)) or type(exc).__name__,
+                    )
+                    if not emitted_any_delta:
+                        next_fallback = _pick_fast_fallback_model(active_model, tried_models)
+                        if next_fallback is not None:
+                            tried_models.add(next_fallback)
+                            logger.warning(
+                                "Switching slow/stalled Gemini model [correlation_id=%s]: %s -> %s",
+                                get_request_id() or "-",
+                                active_model,
+                                next_fallback,
+                            )
+                            active_model = next_fallback
+                            thinking_config = _build_gemini_thinking_config(
+                                active_model,
+                                getattr(self.settings, "llm_gemini_thinking_level", "off"),
+                            )
+                            thinking_fallback_attempted = False
+                            use_search_tool = bool(
+                                query_needs_search and model_supports_google_search(active_model) and not fallback_attempted
+                            )
+                            yield LLMStreamEvent(
+                                type="retry",
+                                attempt=1,
+                                max_attempts=max_retries,
+                                retry_after=0.0,
+                                reason="model_fallback",
+                                model=active_model,
+                            )
+                            attempt = 0
+                            continue
+
+                    if not emitted_any_delta and attempt < max_retries:
+                        delay = _compute_backoff_with_jitter(base_delay, attempt, max_cap=3.0)
+                        total_retries += 1
+                        yield LLMStreamEvent(
+                            type="retry",
+                            attempt=attempt + 1,
+                            max_attempts=max_retries,
+                            retry_after=delay,
+                            reason="timeout" if is_timeout else "network_retry",
+                        )
+                        stopped = await _wait_with_stop(delay, stop_event)
+                        if stopped:
+                            yield LLMStreamEvent(type="done", finish_reason="stopped", model=active_model)
+                            return
+                        attempt += 1
+                        continue
+
+                    if use_search_tool and not fallback_attempted and not emitted_any_delta:
+                        fallback_attempted = True
+                        use_search_tool = False
+                        search_failure_status = "unavailable"
+                        search_failure_reason = (
+                            "Web search temporarily unavailable (search request timed out or could not connect)."
+                        )
+                        yield LLMStreamEvent(
+                            type="search_status",
+                            search_status=search_failure_status,
+                            search_error=search_failure_reason,
+                        )
+                        attempt = 0
+                        continue
+
+                    if isinstance(exc, (asyncio.TimeoutError, httpx.TimeoutException)):
+                        raise AppError(
+                            status_code=504,
+                            code="llm_timeout",
+                            message="The AI model timed out while responding. Please try again.",
+                        ) from exc
                     raise AppError(
                         status_code=502,
-                        code="llm_auth_error",
-                        message=info.user_message,
+                        code="llm_connection_error",
+                        message="Could not reach the Gemini service.",
                     ) from exc
-
-                if (
-                    info.http_code == 400
-                    and thinking_config is not None
-                    and not thinking_fallback_attempted
-                    and not emitted_any_delta
-                ):
-                    thinking_fallback_attempted = True
-                    thinking_config = None
-                    continue
-
-                # Retry ONLY temporary rate limits or transient 5xx overload, never quota exhaustion / permission / unsupported model
-                if info.should_retry and attempt < max_retries and not emitted_any_delta:
-                    delay = base_delay * (2**attempt)
-                    retry_reason = "rate_limit" if info.category == "rate_limited" else "upstream_unavailable"
-                    yield LLMStreamEvent(
-                        type="retry",
-                        attempt=attempt + 1,
-                        max_attempts=max_retries,
-                        retry_after=delay,
-                        reason=retry_reason,
-                    )
-                    stopped = await _wait_with_stop(delay, stop_event)
-                    if stopped:
-                        yield LLMStreamEvent(type="done", finish_reason="stopped")
-                        return
-                    attempt += 1
-                    continue
-
-                # Search Grounding failed (quota exhausted, billing restricted, permission denied, unsupported, or transient search error):
-                # fall back cleanly once without the GoogleSearch tool so ordinary Gemini inference still works.
-                if use_search_tool and not fallback_attempted and not emitted_any_delta:
-                    fallback_attempted = True
-                    use_search_tool = False
-                    search_failure_status = info.search_status
-                    search_failure_reason = info.user_message
-                    yield LLMStreamEvent(
-                        type="search_status",
-                        search_status=search_failure_status,
-                        search_error=search_failure_reason,
-                    )
-                    attempt = 0
-                    continue
-
-                if info.category in {"rate_limited", "quota_exhausted"}:
-                    raise AppError(
-                        status_code=429,
-                        code="llm_rate_limited",
-                        message=info.user_message,
-                    ) from exc
-
-                raise AppError(
-                    status_code=400 if info.http_code < 500 else 502,
-                    code="llm_request_error",
-                    message=info.user_message,
-                ) from exc
-
-            except (asyncio.TimeoutError, httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError, OSError) as exc:
-                logger.warning(
-                    "Gemini network/timeout error: model=%s type=%s search_tool=%s",
-                    model,
-                    type(exc).__name__,
-                    use_search_tool,
-                )
-                if not emitted_any_delta and attempt < max_retries:
-                    delay = base_delay * (2**attempt)
-                    yield LLMStreamEvent(
-                        type="retry",
-                        attempt=attempt + 1,
-                        max_attempts=max_retries,
-                        retry_after=delay,
-                        reason="network_retry",
-                    )
-                    stopped = await _wait_with_stop(delay, stop_event)
-                    if stopped:
-                        yield LLMStreamEvent(type="done", finish_reason="stopped")
-                        return
-                    attempt += 1
-                    continue
-
-                if use_search_tool and not fallback_attempted and not emitted_any_delta:
-                    fallback_attempted = True
-                    use_search_tool = False
-                    search_failure_status = "unavailable"
-                    search_failure_reason = (
-                        "Web search temporarily unavailable (search request timed out or could not connect)."
-                    )
-                    yield LLMStreamEvent(
-                        type="search_status",
-                        search_status=search_failure_status,
-                        search_error=search_failure_reason,
-                    )
-                    attempt = 0
-                    continue
-
-                if isinstance(exc, (asyncio.TimeoutError, httpx.TimeoutException)):
-                    raise AppError(
-                        status_code=504,
-                        code="llm_timeout",
-                        message="The AI model timed out while responding. Please try again.",
-                    ) from exc
-                raise AppError(
-                    status_code=502,
-                    code="llm_connection_error",
-                    message="Could not reach the Gemini service.",
-                ) from exc
+                finally:
+                    aclose = getattr(stream_iter, "aclose", None)
+                    if callable(aclose):
+                        try:
+                            await aclose()
+                        except Exception:
+                            pass
+        finally:
+            await stop_race.close()
 
     async def _stream_openai_compatible(
         self,
@@ -1014,159 +1415,213 @@ class LLMService:
         payload: dict[str, Any] = {
             "model": model,
             "messages": messages,
-            "temperature": temperature,
             "max_tokens": max_tokens,
             "stream": True,
         }
+        if _gemini_supports_temperature(model):
+            payload["temperature"] = temperature
 
         max_retries = self.settings.llm_max_retries
         base_delay = self.settings.llm_retry_base_delay_seconds
         timeout = httpx.Timeout(self.settings.llm_timeout_seconds, connect=10.0)
+        stop_race = _StopRace(stop_event)
 
-        for attempt in range(max_retries + 1):
-            if stop_event and stop_event.is_set():
-                yield LLMStreamEvent(type="done", finish_reason="stopped")
-                return
-
-            emitted_any_delta = False
-            try:
-                async with self.http_client.stream(
-                    "POST",
-                    endpoint,
-                    headers=headers,
-                    json=payload,
-                    timeout=timeout,
-                ) as resp:
-                    if resp.status_code in {429, 502, 503, 504}:
-                        await resp.aread()
-                        if attempt < max_retries:
-                            backoff = base_delay * (2**attempt)
-                            delay = _parse_retry_after(resp.headers.get("retry-after"), backoff)
-                            reason = "rate_limit" if resp.status_code == 429 else "upstream_unavailable"
-                            logger.warning(
-                                "LLM upstream %s on attempt %s/%s; retrying in %.2fs",
-                                resp.status_code,
-                                attempt + 1,
-                                max_retries,
-                                delay,
-                            )
-                            yield LLMStreamEvent(
-                                type="retry",
-                                attempt=attempt + 1,
-                                max_attempts=max_retries,
-                                retry_after=delay,
-                                reason=reason,
-                            )
-                            stopped = await _wait_with_stop(delay, stop_event)
-                            if stopped:
-                                yield LLMStreamEvent(type="done", finish_reason="stopped")
-                                return
-                            continue
-
-                        if resp.status_code == 429:
-                            raise AppError(
-                                status_code=429,
-                                code="llm_rate_limited",
-                                message=(
-                                    "The AI service is currently rate-limited after multiple retry attempts. "
-                                    "Please wait a moment and try again."
-                                ),
-                            )
-                        raise AppError(
-                            status_code=502,
-                            code="llm_upstream_error",
-                            message="The AI service is temporarily unavailable. Please try again.",
-                        )
-
-                    if resp.status_code in {401, 403}:
-                        await resp.aread()
-                        logger.error("LLM provider authentication failed with status %s", resp.status_code)
-                        raise AppError(
-                            status_code=502,
-                            code="llm_auth_error",
-                            message="AI provider authentication failed. Please check server LLM settings.",
-                        )
-
-                    if resp.status_code >= 400:
-                        raw = await resp.aread()
-                        msg = _extract_safe_error_message(
-                            raw, "The AI provider rejected the request. Check the selected model and parameters."
-                        )
-                        raise AppError(status_code=400, code="llm_request_error", message=msg)
-
-                    finish_reason: str | None = None
-                    async for raw_line in resp.aiter_lines():
-                        if stop_event and stop_event.is_set():
-                            yield LLMStreamEvent(type="done", finish_reason="stopped")
-                            return
-
-                        line = raw_line.strip()
-                        if not line or line.startswith(":"):
-                            continue
-                        if not line.startswith("data:"):
-                            continue
-
-                        data_str = line[5:].strip()
-                        if data_str == "[DONE]":
-                            yield LLMStreamEvent(type="done", finish_reason=finish_reason or "stop")
-                            return
-
-                        try:
-                            chunk = json.loads(data_str)
-                        except json.JSONDecodeError:
-                            continue
-
-                        choices = chunk.get("choices") or []
-                        if not choices:
-                            continue
-
-                        choice = choices[0]
-                        if choice.get("finish_reason"):
-                            finish_reason = str(choice["finish_reason"])
-
-                        delta = choice.get("delta") or {}
-                        content = delta.get("content")
-                        if content is None and isinstance(choice.get("message"), dict):
-                            content = choice["message"].get("content")
-
-                        if isinstance(content, str) and content:
-                            emitted_any_delta = True
-                            yield LLMStreamEvent(type="delta", text=content)
-
-                    yield LLMStreamEvent(type="done", finish_reason=finish_reason or "stop")
+        try:
+            for attempt in range(max_retries + 1):
+                if stop_event and stop_event.is_set():
+                    yield LLMStreamEvent(type="done", finish_reason="stopped")
                     return
 
-            except (httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError) as exc:
-                if not emitted_any_delta and attempt < max_retries:
-                    delay = base_delay * (2**attempt)
-                    logger.warning(
-                        "LLM transient %s on attempt %s/%s; retrying in %.2fs",
-                        type(exc).__name__,
-                        attempt + 1,
-                        max_retries,
-                        delay,
+                emitted_any_delta = False
+                try:
+                    stream_cm = self.http_client.stream(
+                        "POST",
+                        endpoint,
+                        headers=headers,
+                        json=payload,
+                        timeout=timeout,
                     )
-                    yield LLMStreamEvent(
-                        type="retry",
-                        attempt=attempt + 1,
-                        max_attempts=max_retries,
-                        retry_after=delay,
-                        reason="network_retry",
+                    resp = await stop_race.run(
+                        stream_cm.__aenter__(),
+                        timeout=self.settings.llm_timeout_seconds,
+                        on_discard=lambda _r: stream_cm.__aexit__(None, None, None),
                     )
-                    stopped = await _wait_with_stop(delay, stop_event)
-                    if stopped:
+                    if resp is _STOP_SENTINEL:
                         yield LLMStreamEvent(type="done", finish_reason="stopped")
                         return
-                    continue
 
-                if isinstance(exc, httpx.TimeoutException):
+                    lines_iter: Any = None
+                    cm_exc: tuple[Any, Any, Any] = (None, None, None)
+                    try:
+                        if resp.status_code in {408, 429, 500, 502, 503, 504}:
+                            await resp.aread()
+                            if attempt < max_retries:
+                                backoff = _compute_backoff_with_jitter(base_delay, attempt, max_cap=3.0)
+                                delay = _parse_retry_after(resp.headers.get("retry-after"), backoff)
+                                reason = (
+                                    "rate_limit"
+                                    if resp.status_code == 429
+                                    else ("timeout" if resp.status_code == 408 else "upstream_unavailable")
+                                )
+                                logger.warning(
+                                    "LLM upstream HTTP [correlation_id=%s] model=%s status=%s retry_count=%s/%s delay=%.2fs",
+                                    get_request_id() or "-",
+                                    model,
+                                    resp.status_code,
+                                    attempt + 1,
+                                    max_retries,
+                                    delay,
+                                )
+                                yield LLMStreamEvent(
+                                    type="retry",
+                                    attempt=attempt + 1,
+                                    max_attempts=max_retries,
+                                    retry_after=delay,
+                                    reason=reason,
+                                )
+                                stopped = await _wait_with_stop(delay, stop_event)
+                                if stopped:
+                                    yield LLMStreamEvent(type="done", finish_reason="stopped")
+                                    return
+                                continue
+
+                            if resp.status_code == 429:
+                                raise AppError(
+                                    status_code=429,
+                                    code="llm_rate_limited",
+                                    message=(
+                                        "The AI service is currently rate-limited after multiple retry attempts. "
+                                        "Please wait a moment and try again."
+                                    ),
+                                )
+                            raise AppError(
+                                status_code=502,
+                                code="llm_upstream_error",
+                                message="The AI service is temporarily unavailable. Please try again.",
+                            )
+
+                        if resp.status_code in {401, 403}:
+                            await resp.aread()
+                            logger.error(
+                                "LLM provider authentication failed with status %s (model=%s)",
+                                resp.status_code,
+                                model,
+                            )
+                            raise AppError(
+                                status_code=502,
+                                code="llm_auth_error",
+                                message="AI provider authentication failed. Please check server LLM settings.",
+                            )
+
+                        if resp.status_code >= 400:
+                            raw = await resp.aread()
+                            msg = _extract_safe_error_message(
+                                raw, "The AI provider rejected the request. Check the selected model and parameters."
+                            )
+                            raise AppError(status_code=400, code="llm_request_error", message=msg)
+
+                        finish_reason: str | None = None
+                        lines_iter = resp.aiter_lines().__aiter__()
+                        while True:
+                            try:
+                                raw_line = await stop_race.run(
+                                    lines_iter.__anext__(),
+                                    timeout=self.settings.llm_timeout_seconds,
+                                )
+                            except StopAsyncIteration:
+                                break
+
+                            if raw_line is _STOP_SENTINEL or (stop_event and stop_event.is_set()):
+                                yield LLMStreamEvent(type="done", finish_reason="stopped")
+                                return
+
+                            line = raw_line.strip()
+                            if not line or line.startswith(":"):
+                                continue
+                            if not line.startswith("data:"):
+                                continue
+
+                            data_str = line[5:].strip()
+                            if data_str == "[DONE]":
+                                yield LLMStreamEvent(type="done", finish_reason=finish_reason or "stop")
+                                return
+
+                            try:
+                                chunk = json.loads(data_str)
+                            except json.JSONDecodeError:
+                                continue
+
+                            choices = chunk.get("choices") or []
+                            if not choices:
+                                continue
+
+                            choice = choices[0]
+                            if choice.get("finish_reason"):
+                                finish_reason = str(choice["finish_reason"])
+
+                            delta = choice.get("delta") or {}
+                            content = delta.get("content")
+                            if content is None and isinstance(choice.get("message"), dict):
+                                content = choice["message"].get("content")
+
+                            if isinstance(content, str) and content:
+                                emitted_any_delta = True
+                                yield LLMStreamEvent(type="delta", text=content)
+
+                        yield LLMStreamEvent(type="done", finish_reason=finish_reason or "stop")
+                        return
+                    except BaseException as exc:
+                        cm_exc = (type(exc), exc, exc.__traceback__)
+                        raise
+                    finally:
+                        if lines_iter is not None:
+                            aclose_lines = getattr(lines_iter, "aclose", None)
+                            if callable(aclose_lines):
+                                try:
+                                    await aclose_lines()
+                                except Exception:
+                                    pass
+                        try:
+                            await stream_cm.__aexit__(*cm_exc)
+                        except Exception:
+                            if cm_exc[0] is None:
+                                raise
+
+                except (asyncio.TimeoutError, httpx.TimeoutException, httpx.ConnectError, httpx.RemoteProtocolError) as exc:
+                    if not emitted_any_delta and attempt < max_retries:
+                        delay = _compute_backoff_with_jitter(base_delay, attempt, max_cap=3.0)
+                        logger.warning(
+                            "LLM transient [correlation_id=%s] model=%s exc_type=%s retry_count=%s/%s delay=%.2fs",
+                            get_request_id() or "-",
+                            model,
+                            type(exc).__name__,
+                            attempt + 1,
+                            max_retries,
+                            delay,
+                        )
+                        yield LLMStreamEvent(
+                            type="retry",
+                            attempt=attempt + 1,
+                            max_attempts=max_retries,
+                            retry_after=delay,
+                            reason="network_retry",
+                        )
+                        stopped = await _wait_with_stop(delay, stop_event)
+                        if stopped:
+                            yield LLMStreamEvent(type="done", finish_reason="stopped")
+                            return
+                        continue
+
+                    if isinstance(exc, (asyncio.TimeoutError, httpx.TimeoutException)):
+                        raise AppError(
+                            status_code=504,
+                            code="llm_timeout",
+                            message="The AI model timed out while responding. Please try again.",
+                        ) from exc
                     raise AppError(
-                        status_code=504,
-                        code="llm_timeout",
-                        message="The AI model timed out while responding. Please try again.",
+                        status_code=502,
+                        code="llm_connection_error",
+                        message="Could not reach the configured AI provider.",
                     ) from exc
-                raise AppError(
-                    status_code=502,
-                    code="llm_connection_error",
-                    message="Could not reach the configured AI provider.",
-                ) from exc
+        finally:
+            await stop_race.close()

@@ -397,4 +397,41 @@ describe('API stream resilience & network error formatting', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('aborts stalled streams cleanly when no SSE bytes arrive before idle timeout', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const controller = new AbortController();
+
+    try {
+      const hangingStream = new ReadableStream<Uint8Array>({
+        start() {
+          // Intentionally never enqueue or close to simulate half-open proxy hang
+        },
+      });
+      fetchSpy.mockResolvedValueOnce(
+        new Response(hangingStream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      );
+
+      await expect(
+        streamChat(
+          'jwt-test',
+          { content: 'diff between docker' },
+          {
+            onMeta: vi.fn(),
+            onRetry: vi.fn(),
+            onDelta: vi.fn(),
+            onDone: vi.fn(),
+            onError: vi.fn(),
+          },
+          controller.signal,
+          40
+        )
+      ).rejects.toMatchObject({
+        status: 504,
+        code: 'stream_timeout',
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });

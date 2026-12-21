@@ -7,7 +7,12 @@ from app.auth.dependencies import AuthenticatedUser, get_current_user
 from app.config import Settings, get_settings
 from app.db.supabase_client import SupabaseUserDB
 from app.middleware.rate_limit import enforce_chat_rate_limit
-from app.schemas.models import ChatStopRequest, ChatStopResponse, ChatStreamRequest
+from app.schemas.models import (
+    ChatCompletionResponse,
+    ChatStopRequest,
+    ChatStopResponse,
+    ChatStreamRequest,
+)
 from app.services.chat_service import ChatService
 from app.services.image_service import GeminiImageService
 from app.services.image_storage_service import ImageStorageService
@@ -37,6 +42,20 @@ def _get_chat_service(request: Request, settings: Settings = Depends(get_setting
         image_service=image_service,
         image_storage=image_storage,
     )
+
+
+@router.post("", response_model=ChatCompletionResponse)
+async def complete_chat(
+    request: Request,
+    body: ChatStreamRequest,
+    user: AuthenticatedUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    chat_service: ChatService = Depends(_get_chat_service),
+) -> ChatCompletionResponse:
+    """Send a user prompt (or regenerate) and return the completed assistant response as JSON."""
+    enforce_chat_rate_limit(request, user.id, settings.rate_limit_chat_per_minute)
+    result = await chat_service.complete_turn(user, body)
+    return ChatCompletionResponse(**result)
 
 
 @router.post("/stream")
