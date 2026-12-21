@@ -4,15 +4,18 @@ import asyncio
 import logging
 import re
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import quote, urlparse
 
+import httpx
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 
 from app.config import Settings
 from app.middleware.errors import AppError
-from app.services.image_storage_service import validate_image_bytes
+from app.services.image_storage_service import ALLOWED_IMAGE_MIME_TYPES, validate_image_bytes
 from app.services.llm_service import (
     _default_genai_client_factory,
     _sanitize_error_detail,
@@ -20,6 +23,26 @@ from app.services.llm_service import (
 )
 
 logger = logging.getLogger("zchatbot.image_generation")
+
+_DEEPAI_ASPECT_DIMENSIONS: dict[str, tuple[str, str]] = {
+    "1:1": ("1024", "1024"),
+    "16:9": ("1280", "720"),
+    "9:16": ("720", "1280"),
+    "4:3": ("1024", "768"),
+    "3:4": ("768", "1024"),
+}
+
+_DEEPAI_MODEL_VERSIONS: dict[str, str] = {
+    "deepai-standard": "standard",
+    "deepai-hd": "hd",
+    "deepai-genius": "genius",
+    "deepai-super-genius": "super_genius",
+}
+
+_POLLINATIONS_MODEL_MAP: dict[str, str] = {
+    "pollinations-flux": "flux",
+    "pollinations-turbo": "turbo",
+}
 
 _CODE_OR_CONCEPT_GUARD = re.compile(
     r"^\s*(?:explain|what\s+is|what\s+are|how\s+do|how\s+does|how\s+to|why\s+do|why\s+does|"
@@ -84,15 +107,17 @@ class GeneratedImageResult:
 
 
 class GeminiImageService:
-    """Handles Gemini text-to-image generation and multimodal image-to-image editing."""
+    """Handles image generation and editing via Gemini or DeepAI backends."""
 
     def __init__(
         self,
         settings: Settings,
         genai_client_factory: Callable[[str, int], Any] | None = None,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self.settings = settings
         self.genai_client_factory = genai_client_factory or _default_genai_client_factory
+        self.http_client = http_client
 
     def _resolve_model(self, requested_model: str | None) -> str:
         candidate = (requested_model or self.settings.image_model or "").strip()
@@ -110,6 +135,211 @@ class GeminiImageService:
                 message=f"Image model '{candidate}' is not enabled on this server.",
             )
         return candidate
+
+    def _is_allowed_deepai_output_url(self, raw_url: str) -> bool:
+        try:
+            parsed = urlparse(raw_url.strip())
+            base_parsed = urlparse(self.settings.deepai_base_url.strip())
+        except ValueError:
+            return False
+        if parsed.scheme not in {"https", "http"} or not parsed.hostname:
+            return False
+        host = parsed.hostname.lower()
+        base_host = (base_parsed.hostname or "").lower()
+        if parsed.scheme == "http" and host != base_host:
+            return False
+        if host == "deepai.org" or host.endswith(".deepai.org"):
+            return True
+        if base_host and (host == base_host or host.endswith(f".{base_host}")):
+            return True
+        return False
+
+    def _map_deepai_http_error(self, resp: httpx.Response, model: str) -> AppError:
+        detail = ""
+        try:
+            payload = resp.json()
+            if isinstance(payload, dict):
+                detail = str(payload.get("status") or payload.get("err") or payload.get("error") or "")
+        except ValueError:
+            detail = resp.text[:240]
+        safe_detail = _sanitize_error_detail(detail)
+        logger.warning(
+            "DeepAI image API error: model=%s status=%s detail=%s",
+            model,
+            resp.status_code,
+            safe_detail[:180],
+        )
+
+        if resp.status_code in {401, 403}:
+            return AppError(
+                status_code=502,
+                code="image_auth_error",
+                message="DeepAI API authentication failed. Check DEEPAI_API_KEY in backend .env.",
+            )
+        if resp.status_code == 402:
+            return AppError(
+                status_code=402,
+                code="image_quota_exhausted",
+                message=(
+                    "DeepAI API requires a Pro membership or active API credits in good standing. "
+                    "Please check your DeepAI Dashboard (https://deepai.org/dashboard)."
+                ),
+            )
+        if resp.status_code == 429:
+            return AppError(
+                status_code=429,
+                code="image_rate_limited",
+                message="DeepAI image API rate limit reached. Please wait a moment and retry.",
+            )
+        if resp.status_code in {400, 422}:
+            msg = f"DeepAI rejected the image request: {safe_detail[:180]}" if safe_detail else "Invalid DeepAI image request."
+            return AppError(status_code=400, code="image_invalid_request", message=msg)
+        return AppError(
+            status_code=503,
+            code="image_service_unavailable",
+            message="DeepAI image generation service is temporarily unavailable. Please try again.",
+        )
+
+    async def _run_deepai_request(
+        self,
+        *,
+        endpoint: str,
+        prompt: str,
+        aspect_ratio: str,
+        model: str,
+        source_bytes: bytes | None = None,
+        source_mime: str | None = None,
+    ) -> GeneratedImageResult:
+        api_key = self.settings.resolve_deepai_api_key()
+        if not api_key:
+            raise AppError(
+                status_code=500,
+                code="image_not_configured",
+                message="DEEPAI_API_KEY is not configured on the backend.",
+            )
+
+        version = _DEEPAI_MODEL_VERSIONS.get(model.strip().lower(), "standard")
+        width, height = _DEEPAI_ASPECT_DIMENSIONS.get(aspect_ratio, ("1024", "1024"))
+        base = (self.settings.deepai_base_url or "https://api.deepai.org/api").rstrip("/")
+        url = f"{base}/{endpoint.lstrip('/')}"
+        timeout_seconds = self.settings.image_timeout_seconds
+        timeout = httpx.Timeout(timeout_seconds, connect=10.0)
+        max_retries = min(self.settings.llm_max_retries, 2)
+        base_delay = self.settings.llm_retry_base_delay_seconds
+
+        form_data: dict[str, str] = {
+            "text": prompt.strip(),
+            "image_generator_version": version,
+        }
+        if endpoint == "text2img":
+            form_data["width"] = width
+            form_data["height"] = height
+            form_data["grid_size"] = "1"
+
+        files_payload: dict[str, tuple[str, bytes, str]] | None = None
+        if source_bytes is not None:
+            mime = source_mime or "image/png"
+            ext = ALLOWED_IMAGE_MIME_TYPES.get(mime, "png")
+            files_payload = {"image": (f"source.{ext}", source_bytes, mime)}
+
+        async with (
+            nullcontext(self.http_client)
+            if self.http_client is not None
+            else httpx.AsyncClient(timeout=timeout)
+        ) as client:
+            for attempt in range(max_retries + 1):
+                try:
+                    resp = await client.post(
+                        url,
+                        headers={"api-key": api_key},
+                        data=form_data,
+                        files=files_payload,
+                        timeout=timeout,
+                    )
+                except httpx.TimeoutException as exc:
+                    logger.warning("DeepAI image request timed out after %.1fs (model=%s)", timeout_seconds, model)
+                    raise AppError(
+                        status_code=504,
+                        code="image_timeout",
+                        message="DeepAI image generation timed out. Please try again.",
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    logger.warning("DeepAI network error (%s) on attempt %s", type(exc).__name__, attempt + 1)
+                    if attempt < max_retries:
+                        await asyncio.sleep(base_delay * (2**attempt))
+                        continue
+                    raise AppError(
+                        status_code=503,
+                        code="image_service_unavailable",
+                        message="Could not reach DeepAI image service. Please try again.",
+                    ) from exc
+
+                if resp.status_code in {429, 500, 502, 503, 504} and attempt < max_retries:
+                    await asyncio.sleep(base_delay * (2**attempt))
+                    continue
+
+                if resp.status_code >= 400:
+                    raise self._map_deepai_http_error(resp, model)
+
+                try:
+                    data = resp.json()
+                except ValueError as exc:
+                    raise AppError(
+                        status_code=502,
+                        code="image_not_returned",
+                        message="DeepAI returned an invalid JSON response.",
+                    ) from exc
+
+                output_url = str(data.get("output_url") or "").strip() if isinstance(data, dict) else ""
+                if not output_url or not self._is_allowed_deepai_output_url(output_url):
+                    raise AppError(
+                        status_code=502,
+                        code="image_not_returned",
+                        message="DeepAI did not return a valid output image URL.",
+                    )
+
+                try:
+                    img_resp = await client.get(output_url, timeout=timeout, follow_redirects=False)
+                    if img_resp.status_code >= 400:
+                        raise AppError(
+                            status_code=502,
+                            code="image_not_returned",
+                            message="Failed to download generated image from DeepAI output URL.",
+                        )
+                    raw_bytes = img_resp.content
+                except AppError:
+                    raise
+                except httpx.TimeoutException as exc:
+                    raise AppError(
+                        status_code=504,
+                        code="image_timeout",
+                        message="Downloading generated image from DeepAI timed out.",
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    raise AppError(
+                        status_code=502,
+                        code="image_not_returned",
+                        message="Could not download generated image from DeepAI.",
+                    ) from exc
+
+                max_output_bytes = 25 * 1024 * 1024
+                validated_mime, _ = validate_image_bytes(
+                    raw_bytes,
+                    declared_mime=img_resp.headers.get("content-type"),
+                    max_bytes=max_output_bytes,
+                )
+                return GeneratedImageResult(
+                    data=raw_bytes,
+                    mime_type=validated_mime,
+                    model=model,
+                    caption=None,
+                )
+
+        raise AppError(
+            status_code=503,
+            code="image_service_unavailable",
+            message="DeepAI image service is temporarily unavailable.",
+        )
 
     def _extract_image_from_response(self, response: Any, model: str) -> GeneratedImageResult:
         candidates = getattr(response, "candidates", None) or []
@@ -278,6 +508,92 @@ class GeminiImageService:
             message="Gemini image service is temporarily unavailable.",
         )
 
+    async def _run_pollinations_request(
+        self,
+        *,
+        prompt: str,
+        aspect_ratio: str,
+        model: str,
+    ) -> GeneratedImageResult:
+        clean_prompt = prompt.strip()
+        if not clean_prompt:
+            raise AppError(status_code=400, code="validation_error", message="Image prompt cannot be blank.")
+
+        width, height = _DEEPAI_ASPECT_DIMENSIONS.get(aspect_ratio, ("1024", "1024"))
+        upstream_model = _POLLINATIONS_MODEL_MAP.get(model.strip().lower(), "flux")
+        base = (self.settings.pollinations_base_url or "https://image.pollinations.ai").rstrip("/")
+        url = f"{base}/prompt/{quote(clean_prompt, safe='')}"
+        params = {
+            "width": width,
+            "height": height,
+            "model": upstream_model,
+            "nologo": "true",
+        }
+        timeout_seconds = self.settings.image_timeout_seconds
+        timeout = httpx.Timeout(timeout_seconds, connect=10.0)
+        max_retries = min(self.settings.llm_max_retries, 2)
+        base_delay = self.settings.llm_retry_base_delay_seconds
+
+        async with (
+            nullcontext(self.http_client)
+            if self.http_client is not None
+            else httpx.AsyncClient(timeout=timeout)
+        ) as client:
+            for attempt in range(max_retries + 1):
+                try:
+                    resp = await client.get(url, params=params, timeout=timeout, follow_redirects=True)
+                except httpx.TimeoutException as exc:
+                    raise AppError(
+                        status_code=504,
+                        code="image_timeout",
+                        message="Free image generation timed out. Please try again.",
+                    ) from exc
+                except httpx.HTTPError as exc:
+                    logger.warning("Pollinations network error (%s) on attempt %s", type(exc).__name__, attempt + 1)
+                    if attempt < max_retries:
+                        await asyncio.sleep(base_delay * (2**attempt))
+                        continue
+                    raise AppError(
+                        status_code=503,
+                        code="image_service_unavailable",
+                        message="Could not reach free Pollinations image service. Please try again.",
+                    ) from exc
+
+                if resp.status_code in {429, 500, 502, 503, 504} and attempt < max_retries:
+                    await asyncio.sleep(base_delay * (2**attempt))
+                    continue
+
+                if resp.status_code == 429:
+                    raise AppError(
+                        status_code=429,
+                        code="image_rate_limited",
+                        message="Free image generator rate limit reached. Please wait a moment and retry.",
+                    )
+                if resp.status_code >= 400:
+                    raise AppError(
+                        status_code=502,
+                        code="image_service_unavailable",
+                        message="Free image generator returned an error. Please try again.",
+                    )
+
+                validated_mime, _ = validate_image_bytes(
+                    resp.content,
+                    declared_mime=resp.headers.get("content-type"),
+                    max_bytes=25 * 1024 * 1024,
+                )
+                return GeneratedImageResult(
+                    data=resp.content,
+                    mime_type=validated_mime,
+                    model=model,
+                    caption=None,
+                )
+
+        raise AppError(
+            status_code=503,
+            code="image_service_unavailable",
+            message="Free image generation service is temporarily unavailable.",
+        )
+
     async def generate_image(
         self,
         *,
@@ -286,10 +602,35 @@ class GeminiImageService:
         model: str | None = None,
     ) -> GeneratedImageResult:
         """Generate an image from a natural-language text prompt."""
+        resolved_model = self._resolve_model(model)
+        provider = self.settings.resolve_image_provider(model)
+        if provider == "pollinations":
+            poll_model = (
+                "pollinations-flux"
+                if model is None and not resolved_model.lower().startswith("pollinations")
+                else resolved_model
+            )
+            return await self._run_pollinations_request(
+                prompt=prompt,
+                aspect_ratio=aspect_ratio,
+                model=poll_model,
+            )
+        if provider == "deepai":
+            deepai_model = (
+                "deepai-standard"
+                if model is None and resolved_model.lower().startswith(("gemini", "imagen"))
+                else resolved_model
+            )
+            return await self._run_deepai_request(
+                endpoint="text2img",
+                prompt=prompt,
+                aspect_ratio=aspect_ratio,
+                model=deepai_model,
+            )
         return await self._run_image_request(
             contents=prompt.strip(),
             aspect_ratio=aspect_ratio,
-            model=model,
+            model=resolved_model,
         )
 
     async def edit_image(
@@ -301,11 +642,39 @@ class GeminiImageService:
         aspect_ratio: str = "1:1",
         model: str | None = None,
     ) -> GeneratedImageResult:
-        """Edit an input PNG/JPG/WebP image using Gemini multimodal image input + image output."""
+        """Edit an input PNG/JPG/WebP image using configured Gemini or DeepAI backend."""
+        resolved_model = self._resolve_model(model)
+        provider = self.settings.resolve_image_provider(model)
+        if provider == "pollinations":
+            raise AppError(
+                status_code=400,
+                code="image_edit_unsupported",
+                message=(
+                    "Free Pollinations mode supports text-to-image generation only. "
+                    "Select a Gemini or DeepAI model with active billing/credits to edit uploaded images."
+                ),
+            )
+        if provider == "deepai":
+            deepai_model = (
+                "deepai-standard"
+                if model is None and resolved_model.lower().startswith(("gemini", "imagen"))
+                else resolved_model
+            )
+            return await self._run_deepai_request(
+                endpoint="image-editor",
+                prompt=prompt,
+                aspect_ratio=aspect_ratio,
+                model=deepai_model,
+                source_bytes=source_bytes,
+                source_mime=source_mime,
+            )
         image_part = genai_types.Part.from_bytes(data=source_bytes, mime_type=source_mime)
         contents = [image_part, prompt.strip()]
         return await self._run_image_request(
             contents=contents,
             aspect_ratio=aspect_ratio,
-            model=model,
+            model=resolved_model,
         )
+
+
+ImageService = GeminiImageService

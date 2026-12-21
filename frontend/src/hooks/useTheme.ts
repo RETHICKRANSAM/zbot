@@ -35,8 +35,12 @@ export function useTheme(initialTheme?: ThemeMode) {
     }
     return 'dark';
   });
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => getSystemPrefersDark());
 
   const setTheme = useCallback((next: ThemeMode) => {
+    if (next === 'system') {
+      setSystemPrefersDark(getSystemPrefersDark());
+    }
     setThemeState(next);
     try {
       localStorage.setItem(STORAGE_KEY, next);
@@ -48,16 +52,31 @@ export function useTheme(initialTheme?: ThemeMode) {
 
   useEffect(() => {
     applyThemeToDocument(theme);
-    if (theme !== 'system' || !window.matchMedia) return;
+    if (theme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
 
     const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const listener = () => applyThemeToDocument('system');
-    media.addEventListener('change', listener);
-    return () => media.removeEventListener('change', listener);
+    const syncSystemTheme = (matches: boolean) => {
+      setSystemPrefersDark(matches);
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.toggle('dark', matches);
+      }
+    };
+
+    syncSystemTheme(media.matches);
+    const listener = (event: MediaQueryListEvent) => {
+      const nextMatches = typeof event?.matches === 'boolean' ? event.matches : media.matches;
+      syncSystemTheme(nextMatches);
+    };
+
+    if (typeof media.addEventListener === 'function') {
+      media.addEventListener('change', listener);
+      return () => media.removeEventListener('change', listener);
+    }
+    media.addListener?.(listener);
+    return () => media.removeListener?.(listener);
   }, [theme]);
 
-  const isDark =
-    theme === 'dark' || (theme === 'system' && getSystemPrefersDark());
+  const isDark = theme === 'dark' || (theme === 'system' && systemPrefersDark);
 
   return { theme, setTheme, isDark };
 }

@@ -62,6 +62,31 @@ async function parseError(res: Response): Promise<ApiError> {
 const IS_REMOTE_HTTPS_BACKEND = API_BASE.startsWith('https://');
 const TRANSIENT_WAKE_STATUSES = new Set([502, 503, 504]);
 
+export function formatNetworkError(err: unknown, fallback = 'Request failed.'): string {
+  if (err instanceof ApiError) {
+    return err.message;
+  }
+  if (err instanceof Error) {
+    const trimmed = err.message.trim();
+    const lower = trimmed.toLowerCase();
+    if (
+      err instanceof TypeError ||
+      lower === 'network error' ||
+      lower === 'failed to fetch' ||
+      lower === 'load failed' ||
+      lower.includes('networkerror') ||
+      lower.includes('err_incomplete_chunked_encoding') ||
+      lower.includes('err_http2_protocol_error')
+    ) {
+      return 'Connection interrupted before the server finished responding. Please check your connection or retry.';
+    }
+    if (trimmed) {
+      return trimmed;
+    }
+  }
+  return fallback;
+}
+
 async function requestJson<T>(
   path: string,
   options: RequestInit & { token?: string | null } = {}
@@ -182,15 +207,30 @@ export async function streamChat(
   callbacks: StreamCallbacks,
   signal: AbortSignal
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/chat/stream`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(payload),
-    signal,
-  });
+  let res!: Response;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      res = await fetch(`${API_BASE}/api/chat/stream`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+        signal,
+      });
+      if (attempt < 2 && TRANSIENT_WAKE_STATUSES.has(res.status) && !signal.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        continue;
+      }
+      break;
+    } catch (err) {
+      if (attempt >= 2 || signal.aborted || !(err instanceof TypeError)) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 900));
+    }
+  }
 
   if (!res.ok) {
     throw await parseError(res);
@@ -203,6 +243,8 @@ export async function streamChat(
   const reader = res.body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
+  let sawAnyEvent = false;
+  let sawTerminalEvent = false;
 
   const dispatchEvent = (block: string) => {
     const trimmed = block.trim();
@@ -220,6 +262,7 @@ export async function streamChat(
     }
 
     if (dataLines.length === 0) return;
+    sawAnyEvent = true;
     const rawData = dataLines.join('\n');
     const parsed = JSON.parse(rawData);
 
@@ -228,8 +271,13 @@ export async function streamChat(
     else if (eventName === 'search_status') callbacks.onSearchStatus?.(parsed);
     else if (eventName === 'image_status') callbacks.onImageStatus?.(parsed);
     else if (eventName === 'delta') callbacks.onDelta(parsed);
-    else if (eventName === 'done') callbacks.onDone(parsed);
-    else if (eventName === 'error') callbacks.onError(parsed);
+    else if (eventName === 'done') {
+      sawTerminalEvent = true;
+      callbacks.onDone(parsed);
+    } else if (eventName === 'error') {
+      sawTerminalEvent = true;
+      callbacks.onError(parsed);
+    }
   };
 
   while (true) {
@@ -237,6 +285,13 @@ export async function streamChat(
     if (done) {
       if (buffer.trim()) {
         dispatchEvent(buffer);
+      }
+      if (sawAnyEvent && !sawTerminalEvent && !signal.aborted) {
+        throw new ApiError(
+          502,
+          'stream_interrupted',
+          'Response stream was interrupted before completion. Click Retry to continue.'
+        );
       }
       break;
     }

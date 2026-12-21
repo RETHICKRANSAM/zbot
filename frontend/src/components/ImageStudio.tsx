@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type KeyboardEvent,
+} from 'react';
 import {
   AlertCircle,
   Download,
@@ -68,6 +76,7 @@ export function ImageStudio({
   const [uploadPreviewUrl, setUploadPreviewUrl] = useState<string | null>(null);
   const [referenceImage, setReferenceImage] = useState<ImageRecord | null>(null);
   const [originalImage, setOriginalImage] = useState<ImageRecord | null>(null);
+  const [isDragOver, setIsDragOver] = useState(false);
 
   // Active output + last action for Regenerate / Retry
   const [activeResult, setActiveResult] = useState<ImageRecord | null>(null);
@@ -83,7 +92,9 @@ export function ImageStudio({
   const [busy, setBusy] = useState(false);
   const [progressLabel, setProgressLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retryableError, setRetryableError] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [brokenImageIds, setBrokenImageIds] = useState<Set<string>>(() => new Set());
 
   // History
   const [history, setHistory] = useState<ImageRecord[]>([]);
@@ -91,12 +102,44 @@ export function ImageStudio({
   const [historyError, setHistoryError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const runAbortRef = useRef<AbortController | null>(null);
+  const historyAbortRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      runAbortRef.current?.abort();
+      historyAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (publicConfig?.default_image_model) {
       setSelectedModel(publicConfig.default_image_model);
     }
   }, [publicConfig?.default_image_model]);
+
+  const stageUploadFile = useCallback((file: File) => {
+    if (!ALLOWED_UPLOAD_TYPES.has(file.type)) {
+      setError('Unsupported file format. Please upload a PNG, JPG, or WebP image.');
+      setRetryableError(false);
+      return;
+    }
+    if (file.size > MAX_CLIENT_IMAGE_BYTES) {
+      setError('Image exceeds the 10 MB upload limit.');
+      setRetryableError(false);
+      return;
+    }
+
+    setError(null);
+    setRetryableError(false);
+    setUploadFile(file);
+    setReferenceImage(null);
+    setOriginalImage(null);
+    setMode('edit');
+  }, []);
 
   useEffect(() => {
     if (!initialEditImage) return;
@@ -106,24 +149,15 @@ export function ImageStudio({
     setOriginalImage(initialEditImage);
     setActiveResult(initialEditImage);
     setError(null);
+    setRetryableError(false);
     onClearInitialEdit?.();
   }, [initialEditImage, onClearInitialEdit]);
 
   useEffect(() => {
     if (!initialUploadFile) return;
-    if (!ALLOWED_UPLOAD_TYPES.has(initialUploadFile.type)) {
-      setError('Unsupported file format. Please upload a PNG, JPG, or WebP image.');
-    } else if (initialUploadFile.size > MAX_CLIENT_IMAGE_BYTES) {
-      setError('Image exceeds the 10 MB upload limit.');
-    } else {
-      setError(null);
-      setUploadFile(initialUploadFile);
-      setReferenceImage(null);
-      setOriginalImage(null);
-      setMode('edit');
-    }
+    stageUploadFile(initialUploadFile);
     onClearInitialUpload?.();
-  }, [initialUploadFile, onClearInitialUpload]);
+  }, [initialUploadFile, onClearInitialUpload, stageUploadFile]);
 
   useEffect(() => {
     if (!uploadFile) {
@@ -137,19 +171,28 @@ export function ImageStudio({
 
   const loadHistory = useCallback(async () => {
     if (!token) return;
+    historyAbortRef.current?.abort();
+    const controller = new AbortController();
+    historyAbortRef.current = controller;
+
     setHistoryLoading(true);
     setHistoryError(null);
     try {
       const items = await listImageHistory(token, { limit: 40 });
+      if (controller.signal.aborted || !isMountedRef.current) return;
       setHistory(items);
+      setBrokenImageIds(new Set());
     } catch (err) {
+      if (controller.signal.aborted || !isMountedRef.current) return;
       if (err instanceof ApiError && err.status === 401) {
         onSessionExpired();
         return;
       }
       setHistoryError(err instanceof Error ? err.message : 'Failed to load image history.');
     } finally {
-      setHistoryLoading(false);
+      if (!controller.signal.aborted && isMountedRef.current) {
+        setHistoryLoading(false);
+      }
     }
   }, [token, onSessionExpired]);
 
@@ -161,22 +204,49 @@ export function ImageStudio({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-
-    if (!ALLOWED_UPLOAD_TYPES.has(file.type)) {
-      setError('Unsupported file format. Please upload a PNG, JPG, or WebP image.');
-      return;
-    }
-    if (file.size > MAX_CLIENT_IMAGE_BYTES) {
-      setError('Image exceeds the 10 MB upload limit.');
-      return;
-    }
-
-    setError(null);
-    setUploadFile(file);
-    setReferenceImage(null);
-    setOriginalImage(null);
-    setMode('edit');
+    stageUploadFile(file);
   };
+
+  const handleDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!busy) setIsDragOver(true);
+  };
+
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!busy && !isDragOver) setIsDragOver(true);
+  };
+
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const related = e.relatedTarget as Node | null;
+    if (!related || !e.currentTarget.contains(related)) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragOver(false);
+    if (busy) return;
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      stageUploadFile(file);
+    }
+  };
+
+  const markImageBroken = useCallback((id: string) => {
+    setBrokenImageIds((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  }, []);
 
   const executeRun = async (params: {
     runMode: 'generate' | 'edit';
@@ -189,15 +259,22 @@ export function ImageStudio({
     const cleanPrompt = params.runPrompt.trim();
     if (!cleanPrompt) {
       setError('Please enter an image description or editing instruction.');
+      setRetryableError(false);
       return;
     }
     if (params.runMode === 'edit' && !params.runFile && !params.runSourceId) {
       setError('Upload a PNG, JPG, or WebP image—or choose an existing image from history—before editing.');
+      setRetryableError(false);
       return;
     }
 
+    runAbortRef.current?.abort();
+    const controller = new AbortController();
+    runAbortRef.current = controller;
+
     setBusy(true);
     setError(null);
+    setRetryableError(false);
     setProgressLabel(
       params.runMode === 'generate'
         ? `Generating ${params.runRatio} image with ${params.runModel}...`
@@ -220,6 +297,8 @@ export function ImageStudio({
           conversation_id: activeConversationId,
           model: params.runModel,
         });
+        if (controller.signal.aborted || !isMountedRef.current) return;
+        setOriginalImage(null);
         setActiveResult(record);
         setHistory((prev) => [record, ...prev.filter((item) => item.id !== record.id)]);
       } else {
@@ -231,6 +310,7 @@ export function ImageStudio({
           model: params.runModel,
           file: params.runFile,
         });
+        if (controller.signal.aborted || !isMountedRef.current) return;
         setActiveResult(res.image);
         setUploadFile(null);
         setReferenceImage(res.image);
@@ -242,14 +322,18 @@ export function ImageStudio({
         });
       }
     } catch (err) {
+      if (controller.signal.aborted || !isMountedRef.current) return;
       if (err instanceof ApiError && err.status === 401) {
         onSessionExpired();
         return;
       }
       setError(err instanceof Error ? err.message : 'Image request failed.');
+      setRetryableError(true);
     } finally {
-      setBusy(false);
-      setProgressLabel(null);
+      if (!controller.signal.aborted && isMountedRef.current) {
+        setBusy(false);
+        setProgressLabel(null);
+      }
     }
   };
 
@@ -262,6 +346,22 @@ export function ImageStudio({
       runFile: uploadFile,
       runSourceId: referenceImage?.id || null,
     });
+  };
+
+  const handlePromptKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      if (!busy && prompt.trim()) {
+        handleSubmit();
+      }
+    }
+  };
+
+  const handleCancelActiveRun = () => {
+    runAbortRef.current?.abort();
+    runAbortRef.current = null;
+    setBusy(false);
+    setProgressLabel(null);
   };
 
   const handleRegenerate = () => {
@@ -289,14 +389,38 @@ export function ImageStudio({
   };
 
   const handleUseForEdit = (img: ImageRecord) => {
+    if (busy) return;
     setMode('edit');
     setUploadFile(null);
     setReferenceImage(img);
-    if (!originalImage || img.image_type === 'uploaded') {
+    if (img.image_type === 'edited' && img.original_image_id) {
+      const matchedOriginal =
+        originalImage?.id === img.original_image_id
+          ? originalImage
+          : history.find((item) => item.id === img.original_image_id) || img;
+      setOriginalImage(matchedOriginal);
+    } else {
       setOriginalImage(img);
     }
     setActiveResult(img);
     setError(null);
+    setRetryableError(false);
+  };
+
+  const handleSelectHistoryItem = (item: ImageRecord) => {
+    if (busy) return;
+    if (item.image_type === 'edited' && item.original_image_id) {
+      const matchedOriginal =
+        originalImage?.id === item.original_image_id
+          ? originalImage
+          : history.find((entry) => entry.id === item.original_image_id) || null;
+      setOriginalImage(matchedOriginal);
+    } else {
+      setOriginalImage(null);
+    }
+    setActiveResult(item);
+    setError(null);
+    setRetryableError(false);
   };
 
   const handleDownload = async (img: ImageRecord) => {
@@ -304,32 +428,45 @@ export function ImageStudio({
     try {
       await downloadProtectedImage(token, img);
     } catch (err) {
+      if (!isMountedRef.current) return;
       if (err instanceof ApiError && err.status === 401) {
         onSessionExpired();
         return;
       }
       setError(err instanceof Error ? err.message : 'Could not download image.');
+      setRetryableError(false);
     } finally {
-      setDownloadingId(null);
+      if (isMountedRef.current) {
+        setDownloadingId(null);
+      }
     }
   };
 
   const currentSourcePreview = uploadPreviewUrl || referenceImage?.signed_url || null;
 
+  const glassPanelClass =
+    'z-glass-panel rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-[20px] shadow-[inset_0_1px_0_rgba(255,255,255,0.55),var(--z-shadow-card)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),var(--z-shadow-card)]';
+
+  const glassElevatedClass =
+    'z-glass-elevated rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] backdrop-blur-[24px] shadow-[inset_0_1px_0_rgba(255,255,255,0.6),var(--z-shadow)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12),var(--z-shadow)]';
+
+  const previewFrameClass =
+    'rounded-xl overflow-hidden border border-[var(--glass-border)] bg-[var(--z-bg-secondary)] dark:bg-[var(--bg-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]';
+
   return (
-    <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
-      <div className="max-w-4xl mx-auto space-y-6 z-fade-up">
+    <div className="flex-1 overflow-y-auto px-4 sm:px-6 pt-[calc(4.5rem+env(safe-area-inset-top,0px))] pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]">
+      <div className="max-w-4xl mx-auto space-y-6 z-fade-up motion-reduce:animate-none">
         {/* Studio Header & Mode Tabs */}
-        <div className="z-glass-panel rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className={`${glassPanelClass} p-4 sm:p-5 space-y-4`}>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <BrandMark size="sm" glow />
-              <div>
-                <h2 className="text-base font-semibold tracking-tight text-[var(--z-text-primary)]">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold tracking-tight text-[var(--z-text-primary)] truncate">
                   Z Image Studio
                 </h2>
                 <p className="text-xs text-[var(--z-text-secondary)]">
-                  Gemini image generation & iterative editing saved privately to Supabase
+                  Gemini image generation &amp; iterative editing saved privately to Supabase
                 </p>
               </div>
             </div>
@@ -337,7 +474,7 @@ export function ImageStudio({
             <div
               role="tablist"
               aria-label="Image studio mode"
-              className="inline-flex p-1 rounded-xl bg-[var(--z-input-bg)] border border-[var(--z-border)]"
+              className="inline-flex w-full sm:w-auto p-1 rounded-xl bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] border border-[var(--glass-border)] shrink-0"
             >
               <button
                 type="button"
@@ -346,12 +483,14 @@ export function ImageStudio({
                 disabled={busy}
                 onClick={() => {
                   setMode('generate');
+                  setOriginalImage(null);
                   setError(null);
+                  setRetryableError(false);
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
+                className={`flex-1 sm:flex-initial min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
                   mode === 'generate'
                     ? 'bg-[var(--z-accent)] text-[var(--z-accent-contrast)] font-semibold shadow-xs'
-                    : 'text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)]'
+                    : 'text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover)]'
                 }`}
               >
                 <Wand2 className="w-3.5 h-3.5" />
@@ -365,11 +504,12 @@ export function ImageStudio({
                 onClick={() => {
                   setMode('edit');
                   setError(null);
+                  setRetryableError(false);
                 }}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
+                className={`flex-1 sm:flex-initial min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
                   mode === 'edit'
                     ? 'bg-[var(--z-accent)] text-[var(--z-accent-contrast)] font-semibold shadow-xs'
-                    : 'text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)]'
+                    : 'text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover)]'
                 }`}
               >
                 <ImagePlus className="w-3.5 h-3.5" />
@@ -380,20 +520,30 @@ export function ImageStudio({
 
           {/* Edit Source Uploader / Active Reference */}
           {mode === 'edit' && (
-            <div className="rounded-xl border border-dashed border-[var(--z-border-strong)] bg-[var(--z-input-bg)] p-3.5 space-y-3">
+            <div
+              onDragEnter={handleDragEnter}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              className={`rounded-xl border border-dashed p-3.5 space-y-3 transition-colors ${
+                isDragOver
+                  ? 'border-[var(--z-accent)] bg-[var(--z-accent-soft)]'
+                  : 'border-[var(--glass-highlight)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)]'
+              }`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-medium text-[var(--z-text-primary)]">
-                  <Layers className="w-4 h-4 text-[var(--z-accent)]" />
-                  <span>
+                <div className="flex items-center gap-2 text-xs font-medium text-[var(--z-text-primary)] min-w-0 flex-1">
+                  <Layers className="w-4 h-4 shrink-0 text-[var(--z-accent)]" />
+                  <span className="min-w-0 break-words">
                     {uploadFile
                       ? `Uploaded source: ${uploadFile.name}`
                       : referenceImage
                       ? `Active reference (${referenceImage.image_type}): ${referenceImage.prompt.slice(0, 60)}`
-                      : 'Upload PNG, JPG, or WebP (max 10 MB) or pick an image below'}
+                      : 'Drag & drop or upload PNG, JPG, or WebP (max 10 MB), or pick an image below'}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -406,7 +556,7 @@ export function ImageStudio({
                     type="button"
                     disabled={busy}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--z-border)] bg-[var(--z-surface)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--z-text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--glass-border)] bg-[var(--glass-bg)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-medium text-[var(--z-text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
                     <Upload className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                     <span>Upload Image</span>
@@ -418,11 +568,14 @@ export function ImageStudio({
                       onClick={() => {
                         setUploadFile(null);
                         setReferenceImage(null);
+                        setOriginalImage(null);
+                        setError(null);
+                        setRetryableError(false);
                       }}
                       aria-label="Clear source image"
-                      className="p-1.5 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                      className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-4 h-4" />
                     </button>
                   )}
                 </div>
@@ -433,13 +586,13 @@ export function ImageStudio({
                   <img
                     src={currentSourcePreview}
                     alt="Current reference source"
-                    className="w-16 h-16 rounded-xl object-cover border border-[var(--z-border)]"
+                    className="w-16 h-16 shrink-0 rounded-xl object-cover border border-[var(--glass-border)] bg-[var(--z-bg-secondary)] dark:bg-[var(--bg-primary)]"
                   />
-                  <div className="text-xs text-[var(--z-text-secondary)] space-y-0.5">
+                  <div className="text-xs text-[var(--z-text-secondary)] space-y-0.5 min-w-0 flex-1">
                     <p className="font-medium text-[var(--z-text-primary)]">
                       Ready for multimodal editing
                     </p>
-                    <p>
+                    <p className="break-words">
                       Original uploaded images are preserved separately in your private history.
                     </p>
                   </div>
@@ -454,6 +607,7 @@ export function ImageStudio({
               rows={3}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
+              onKeyDown={handlePromptKeyDown}
               disabled={busy}
               placeholder={
                 mode === 'generate'
@@ -461,13 +615,13 @@ export function ImageStudio({
                   : 'Describe what to edit (e.g., "Replace the background with a misty mountain horizon and dramatic soft shadows")...'
               }
               aria-label="Image prompt"
-              className="w-full resize-none rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:border-[var(--z-border-strong)] focus:ring-1 focus:ring-[var(--z-accent)]/30 transition-colors"
+              className="w-full resize-none rounded-xl border border-[var(--glass-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] hover:border-[var(--glass-highlight)] focus:outline-none focus:border-[var(--glass-highlight)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
                 <span className="text-xs font-medium text-[var(--z-text-secondary)]">Aspect:</span>
-                <div className="flex flex-wrap gap-1" role="group" aria-label="Aspect ratio selection">
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Aspect ratio selection">
                   {aspectRatios.map((ratio) => (
                     <button
                       key={ratio}
@@ -475,10 +629,10 @@ export function ImageStudio({
                       disabled={busy}
                       onClick={() => setAspectRatio(ratio)}
                       aria-pressed={aspectRatio === ratio}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
+                      className={`min-h-[34px] px-2.5 py-1.5 rounded-lg text-xs font-mono transition-all disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
                         aspectRatio === ratio
                           ? 'bg-[var(--z-accent)] text-[var(--z-accent-contrast)] font-semibold border border-transparent shadow-xs'
-                          : 'border border-[var(--z-border)] bg-[var(--z-input-bg)] text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)]'
+                          : 'border border-[var(--glass-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)]'
                       }`}
                     >
                       {ratio}
@@ -494,13 +648,13 @@ export function ImageStudio({
                   value={selectedModel}
                   disabled={busy}
                   onChange={(e) => setSelectedModel(e.target.value)}
-                  className="px-2.5 py-1 rounded-lg border border-[var(--z-border)] bg-[var(--z-input-bg)] text-xs font-mono text-[var(--z-text-primary)] focus:outline-none focus:border-[var(--z-border-strong)]"
+                  className="max-w-full min-w-0 min-h-[34px] px-2.5 py-1.5 rounded-lg border border-[var(--glass-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] text-xs font-mono text-[var(--z-text-primary)] hover:border-[var(--glass-highlight)] focus:outline-none focus:border-[var(--glass-highlight)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {availableModels.map((m) => (
                     <option
                       key={m}
                       value={m}
-                      className="bg-[var(--z-bg-secondary)] text-[var(--z-text-primary)]"
+                      className="bg-[var(--z-bg)] text-[var(--z-text-primary)]"
                     >
                       {m}
                     </option>
@@ -512,7 +666,7 @@ export function ImageStudio({
                 type="button"
                 onClick={handleSubmit}
                 disabled={busy || !prompt.trim()}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-[0.99] disabled:opacity-35 disabled:cursor-not-allowed text-sm font-semibold shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold shadow-sm transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 {busy ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -529,32 +683,41 @@ export function ImageStudio({
           {busy && progressLabel && (
             <div
               role="status"
-              className="rounded-xl border border-[var(--z-border)] bg-[var(--z-highlight-soft)] px-3.5 py-2.5 text-xs text-[var(--z-text-primary)] flex items-center gap-2.5"
+              className="rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg-hover)] px-3.5 py-2.5 text-xs text-[var(--z-text-primary)] flex items-center justify-between gap-2.5"
             >
-              <span
-                aria-hidden="true"
-                className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] animate-pulse shrink-0"
-              />
-              <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[var(--z-accent)]" />
-              <span>{progressLabel}</span>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  aria-hidden="true"
+                  className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] animate-pulse shrink-0"
+                />
+                <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[var(--z-accent)]" />
+                <span className="min-w-0 break-words">{progressLabel}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCancelActiveRun}
+                className="min-h-[30px] px-2.5 py-1 rounded-lg border border-[var(--glass-border)] bg-[var(--glass-bg)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              >
+                Cancel
+              </button>
             </div>
           )}
 
           {error && (
             <div
               role="alert"
-              className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-surface-elevated)] px-3.5 py-2.5 text-xs text-[var(--z-text-primary)] flex items-center justify-between gap-3"
+              className="rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg-hover)] px-3.5 py-2.5 text-xs text-[var(--z-text-primary)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-highlight)]" />
-                <span>{error}</span>
+              <div className="flex items-start gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-text-primary)]" />
+                <span className="min-w-0 break-words">{error}</span>
               </div>
-              {lastRequest && (
+              {lastRequest && retryableError && (
                 <button
                   type="button"
                   disabled={busy}
                   onClick={handleRegenerate}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--z-input-bg)] border border-[var(--z-border)] text-[var(--z-text-primary)] font-medium shrink-0 hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="min-h-[34px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--glass-bg)] border border-[var(--glass-border)] text-[var(--z-text-primary)] font-medium shrink-0 hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <RotateCcw className="w-3 h-3 text-[var(--z-accent)]" />
                   <span>Retry</span>
@@ -566,13 +729,13 @@ export function ImageStudio({
 
         {/* Active Output Showcase */}
         {activeResult && (
-          <div className="z-glass-elevated rounded-2xl p-4 sm:p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide bg-[var(--z-highlight-soft)] text-[var(--z-accent)] border border-[var(--z-border)]">
+          <div className={`${glassElevatedClass} p-4 sm:p-5 space-y-4`}>
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold uppercase tracking-wide bg-[var(--glass-bg-hover)] text-[var(--z-accent)] border border-[var(--glass-border)] shrink-0">
                   {activeResult.image_type}
                 </span>
-                <span className="text-xs font-mono text-[var(--z-text-muted)]">
+                <span className="text-xs font-mono text-[var(--z-text-muted)] truncate">
                   {activeResult.model} · {activeResult.aspect_ratio}
                 </span>
               </div>
@@ -582,7 +745,7 @@ export function ImageStudio({
                   type="button"
                   disabled={busy}
                   onClick={() => handleUseForEdit(activeResult)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--z-text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-medium text-[var(--z-text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <ImagePlus className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                   <span>Use for Next Edit</span>
@@ -591,7 +754,7 @@ export function ImageStudio({
                   type="button"
                   disabled={busy}
                   onClick={handleRegenerate}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--z-text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-medium text-[var(--z-text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <RotateCcw className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                   <span>Regenerate</span>
@@ -600,9 +763,13 @@ export function ImageStudio({
                   type="button"
                   disabled={downloadingId === activeResult.id}
                   onClick={() => void handleDownload(activeResult)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
-                  <Download className="w-3.5 h-3.5" />
+                  {downloadingId === activeResult.id ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
                   <span>{downloadingId === activeResult.id ? 'Downloading...' : 'Download'}</span>
                 </button>
               </div>
@@ -616,59 +783,80 @@ export function ImageStudio({
               }`}
             >
               {originalImage && originalImage.id !== activeResult.id && (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs text-[var(--z-text-secondary)]">
-                    <span className="font-medium text-[var(--z-text-primary)]">Preserved Original</span>
+                <div className="space-y-2 min-w-0">
+                  <div className="flex items-center justify-between gap-2 text-xs text-[var(--z-text-secondary)]">
+                    <span className="font-medium text-[var(--z-text-primary)] truncate">
+                      Preserved Original
+                    </span>
                     <button
                       type="button"
+                      disabled={downloadingId === originalImage.id}
                       onClick={() => void handleDownload(originalImage)}
-                      className="text-[var(--z-accent)] hover:underline font-medium"
+                      className="text-[var(--z-accent)] hover:underline disabled:opacity-50 disabled:cursor-not-allowed font-medium px-1.5 py-0.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] shrink-0"
                     >
-                      Download Original
+                      {downloadingId === originalImage.id ? 'Downloading...' : 'Download Original'}
                     </button>
                   </div>
-                  <div className="rounded-xl overflow-hidden border border-[var(--z-border)] bg-[var(--z-bg-secondary)]">
-                    <img
-                      src={originalImage.signed_url}
-                      alt="Original uploaded image"
-                      className="w-full max-h-[420px] object-contain mx-auto"
-                    />
+                  <div className={previewFrameClass}>
+                    {brokenImageIds.has(originalImage.id) ? (
+                      <div className="h-48 flex flex-col items-center justify-center gap-1.5 text-xs text-[var(--z-text-muted)]">
+                        <ImageIcon className="w-5 h-5" />
+                        <span>Original preview unavailable</span>
+                      </div>
+                    ) : (
+                      <img
+                        src={originalImage.signed_url}
+                        alt="Original uploaded image"
+                        onError={() => markImageBroken(originalImage.id)}
+                        className="w-full max-h-[420px] object-contain mx-auto"
+                      />
+                    )}
                   </div>
                 </div>
               )}
 
-              <div className="space-y-2">
+              <div className="space-y-2 min-w-0">
                 {originalImage && originalImage.id !== activeResult.id && (
                   <p className="text-xs font-medium text-[var(--z-text-primary)]">
                     Latest Output
                   </p>
                 )}
-                <div className="rounded-xl overflow-hidden border border-[var(--z-border)] bg-[var(--z-bg-secondary)]">
-                  <img
-                    src={activeResult.signed_url}
-                    alt={activeResult.prompt}
-                    className="w-full max-h-[460px] object-contain mx-auto"
-                  />
+                <div className={previewFrameClass}>
+                  {brokenImageIds.has(activeResult.id) ? (
+                    <div className="h-48 flex flex-col items-center justify-center gap-1.5 text-xs text-[var(--z-text-muted)]">
+                      <ImageIcon className="w-5 h-5" />
+                      <span>Image preview unavailable</span>
+                    </div>
+                  ) : (
+                    <img
+                      src={activeResult.signed_url}
+                      alt={activeResult.prompt}
+                      onError={() => markImageBroken(activeResult.id)}
+                      className="w-full max-h-[460px] object-contain mx-auto"
+                    />
+                  )}
                 </div>
               </div>
             </div>
 
-            <p className="text-xs text-[var(--z-text-secondary)] leading-relaxed">
+            <p className="text-xs text-[var(--z-text-secondary)] leading-relaxed break-words">
               <span className="font-semibold text-[var(--z-text-primary)]">Prompt:</span>{' '}
               {activeResult.prompt}
             </p>
             {activeResult.caption && (
-              <p className="text-xs text-[var(--z-text-muted)] italic">{activeResult.caption}</p>
+              <p className="text-xs text-[var(--z-text-muted)] italic break-words">
+                {activeResult.caption}
+              </p>
             )}
           </div>
         )}
 
         {/* Image History */}
-        <div className="z-glass-panel rounded-2xl p-4 sm:p-5 space-y-3.5">
+        <div className={`${glassPanelClass} p-4 sm:p-5 space-y-3.5`}>
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <History className="w-4 h-4 text-[var(--z-accent)]" />
-              <h3 className="text-sm font-semibold text-[var(--z-text-primary)]">
+            <div className="flex items-center gap-2 min-w-0">
+              <History className="w-4 h-4 shrink-0 text-[var(--z-accent)]" />
+              <h3 className="text-sm font-semibold text-[var(--z-text-primary)] truncate">
                 Image History
               </h3>
             </div>
@@ -677,7 +865,7 @@ export function ImageStudio({
               disabled={historyLoading}
               onClick={() => void loadHistory()}
               aria-label="Refresh image history"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--z-border)] bg-[var(--z-input-bg)] text-xs font-medium text-[var(--z-text-primary)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--glass-border)] bg-[var(--glass-bg)] text-xs font-medium text-[var(--z-text-primary)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               <RefreshCw className={`w-3.5 h-3.5 text-[var(--z-accent)] ${historyLoading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -685,15 +873,21 @@ export function ImageStudio({
           </div>
 
           {historyError && (
-            <p className="text-xs text-[var(--z-text-primary)]">{historyError}</p>
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg-hover)] px-3.5 py-2.5 text-xs text-[var(--z-text-primary)] flex items-start gap-2"
+            >
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-text-primary)]" />
+              <span className="min-w-0 break-words">{historyError}</span>
+            </div>
           )}
 
           {historyLoading && history.length === 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-              {[1, 2, 3, 4].map((i) => (
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+              {[1, 2, 3].map((i) => (
                 <div
                   key={i}
-                  className="aspect-square rounded-xl bg-[var(--z-surface)] border border-[var(--z-border)] animate-pulse"
+                  className="aspect-video rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] animate-pulse"
                 />
               ))}
             </div>
@@ -707,40 +901,51 @@ export function ImageStudio({
               {history.map((item) => (
                 <div
                   key={item.id}
-                  className="group rounded-xl border border-[var(--z-border)] bg-[var(--z-surface-elevated)] hover:border-[var(--z-border-strong)] overflow-hidden flex flex-col transition-colors"
+                  className="group rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] hover:bg-[var(--glass-bg-hover)] hover:border-[var(--glass-highlight)] shadow-[inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] overflow-hidden flex flex-col transition-all"
                 >
                   <button
                     type="button"
-                    onClick={() => setActiveResult(item)}
-                    className="relative aspect-video bg-[var(--z-bg-secondary)] overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    disabled={busy}
+                    onClick={() => handleSelectHistoryItem(item)}
+                    className="relative aspect-video bg-[var(--z-bg-secondary)] dark:bg-[var(--bg-primary)] overflow-hidden disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
-                    <img
-                      src={item.signed_url}
-                      alt={item.prompt}
-                      className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
-                    />
-                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-[#090909]/85 text-[#F5F5F5] border border-[#C8C8C8]/25 backdrop-blur-xs">
+                    {brokenImageIds.has(item.id) ? (
+                      <div className="w-full h-full flex items-center justify-center text-[var(--z-text-muted)]">
+                        <ImageIcon className="w-5 h-5" />
+                      </div>
+                    ) : (
+                      <img
+                        src={item.signed_url}
+                        alt={item.prompt}
+                        loading="lazy"
+                        onError={() => markImageBroken(item.id)}
+                        className="w-full h-full object-cover group-hover:scale-[1.02] motion-reduce:group-hover:scale-100 transition-transform duration-200"
+                      />
+                    )}
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-[#080808]/85 text-[#F5F5F5] border border-[#C8C8C8]/25">
                       {item.image_type}
                     </span>
                   </button>
-                  <div className="p-2.5 flex-1 flex flex-col justify-between gap-2">
-                    <p className="text-xs text-[var(--z-text-primary)] line-clamp-2">
+                  <div className="p-2.5 flex-1 flex flex-col justify-between gap-2 min-w-0">
+                    <p className="text-xs text-[var(--z-text-primary)] line-clamp-2 break-words">
                       {item.prompt}
                     </p>
-                    <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-[var(--z-border)]">
+                    <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-[var(--glass-border)]">
                       <button
                         type="button"
+                        disabled={busy}
                         onClick={() => handleUseForEdit(item)}
-                        className="text-[11px] font-medium text-[var(--z-accent)] hover:underline"
+                        className="px-2 py-1 -ml-1 rounded-md text-[11px] font-medium text-[var(--z-accent)] hover:underline disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                       >
                         Edit
                       </button>
                       <button
                         type="button"
+                        disabled={downloadingId === item.id}
                         onClick={() => void handleDownload(item)}
-                        className="text-[11px] font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:underline"
+                        className="px-2 py-1 -mr-1 rounded-md text-[11px] font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:underline disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                       >
-                        Download
+                        {downloadingId === item.id ? 'Downloading...' : 'Download'}
                       </button>
                     </div>
                   </div>

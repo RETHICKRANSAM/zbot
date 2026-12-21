@@ -5,6 +5,7 @@ import logging
 import time
 from collections import OrderedDict
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import httpx
 
@@ -16,7 +17,20 @@ logger = logging.getLogger("zchatbot.db")
 
 _PROFILE_CACHE_TTL_SECONDS = 60.0
 _PROFILE_CACHE_MAX_ENTRIES = 256
-_PROFILE_CACHE: OrderedDict[tuple[int, str], tuple[float, dict[str, Any]]] = OrderedDict()
+_PROFILE_CACHES: WeakKeyDictionary[httpx.AsyncClient, OrderedDict[str, tuple[float, dict[str, Any]]]] = (
+    WeakKeyDictionary()
+)
+
+
+def _client_profile_cache(http_client: httpx.AsyncClient) -> OrderedDict[str, tuple[float, dict[str, Any]]] | None:
+    try:
+        cache = _PROFILE_CACHES.get(http_client)
+        if cache is None:
+            cache = OrderedDict()
+            _PROFILE_CACHES[http_client] = cache
+        return cache
+    except TypeError:
+        return None
 
 
 def _profile_needs_oauth_sync(existing: dict[str, Any], user: AuthenticatedUser) -> bool:
@@ -31,26 +45,30 @@ def _profile_needs_oauth_sync(existing: dict[str, Any], user: AuthenticatedUser)
 
 
 def _get_cached_profile(http_client: httpx.AsyncClient, user: AuthenticatedUser) -> dict[str, Any] | None:
-    key = (id(http_client), user.id)
-    entry = _PROFILE_CACHE.get(key)
+    cache = _client_profile_cache(http_client)
+    if cache is None:
+        return None
+    entry = cache.get(user.id)
     if entry is None:
         return None
     expires_at, row = entry
     if time.monotonic() >= expires_at:
-        _PROFILE_CACHE.pop(key, None)
+        cache.pop(user.id, None)
         return None
     if _profile_needs_oauth_sync(row, user):
         return None
-    _PROFILE_CACHE.move_to_end(key)
+    cache.move_to_end(user.id)
     return copy.deepcopy(row)
 
 
 def _put_cached_profile(http_client: httpx.AsyncClient, user_id: str, row: dict[str, Any]) -> None:
-    key = (id(http_client), user_id)
-    _PROFILE_CACHE[key] = (time.monotonic() + _PROFILE_CACHE_TTL_SECONDS, copy.deepcopy(row))
-    _PROFILE_CACHE.move_to_end(key)
-    while len(_PROFILE_CACHE) > _PROFILE_CACHE_MAX_ENTRIES:
-        _PROFILE_CACHE.popitem(last=False)
+    cache = _client_profile_cache(http_client)
+    if cache is None:
+        return
+    cache[user_id] = (time.monotonic() + _PROFILE_CACHE_TTL_SECONDS, copy.deepcopy(row))
+    cache.move_to_end(user_id)
+    while len(cache) > _PROFILE_CACHE_MAX_ENTRIES:
+        cache.popitem(last=False)
 
 
 class SupabaseUserDB:

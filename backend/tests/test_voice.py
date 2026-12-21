@@ -770,6 +770,22 @@ async def test_voice_synthesize_streams_mp3_and_preserves_stored_markdown_messag
         ),
         (
             lambda: ApiError(
+                status_code=401,
+                body={
+                    "detail": {
+                        "type": "invalid_request",
+                        "code": "quota_exceeded",
+                        "message": "This request exceeds your quota of 10000. You have 0 credits remaining.",
+                        "status": "quota_exceeded",
+                    }
+                },
+            ),
+            429,
+            "voice_quota_exhausted",
+            "quota exceeded",
+        ),
+        (
+            lambda: ApiError(
                 status_code=429,
                 body={"detail": {"status": "too_many_requests", "message": "Rate limit exceeded"}},
             ),

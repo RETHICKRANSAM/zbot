@@ -33,7 +33,11 @@ def _get_image_deps(
     genai_client_factory = getattr(request.app.state, "genai_client_factory", None)
     db = SupabaseUserDB(settings=settings, http_client=http_client)
     storage = ImageStorageService(settings=settings, db=db, http_client=http_client)
-    image_service = GeminiImageService(settings=settings, genai_client_factory=genai_client_factory)
+    image_service = GeminiImageService(
+        settings=settings,
+        genai_client_factory=genai_client_factory,
+        http_client=http_client,
+    )
     return db, storage, image_service
 
 

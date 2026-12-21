@@ -291,31 +291,31 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
   const anyBusy = loading || oauthLoading;
 
   return (
-    <div className="relative min-h-screen flex flex-col justify-center items-center px-4 py-10 bg-[var(--z-bg)] text-[var(--z-text-primary)] overflow-hidden">
+    <div className="relative min-h-dvh flex flex-col justify-center items-center pt-[max(2.5rem,calc(env(safe-area-inset-top)+1.5rem))] pb-[max(2.5rem,calc(env(safe-area-inset-bottom)+1.5rem))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] z-obsidian-backdrop text-[var(--z-text-primary)] overflow-x-hidden overflow-y-auto">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(9,9,9,0.03),transparent_58%)] dark:bg-[radial-gradient(ellipse_at_top,rgba(200,200,200,0.06),transparent_58%)]"
+        className="pointer-events-none fixed inset-0 [background-image:radial-gradient(620px_circle_at_10%_15%,rgba(9,9,9,0.04),transparent_60%),radial-gradient(860px_480px_at_58%_0%,rgba(255,255,255,0.55),transparent_62%),radial-gradient(700px_420px_at_55%_100%,rgba(9,9,9,0.035),transparent_62%)] dark:[background-image:radial-gradient(620px_circle_at_10%_15%,rgba(255,255,255,0.07),transparent_60%),radial-gradient(860px_480px_at_58%_0%,rgba(220,220,220,0.075),transparent_62%),radial-gradient(700px_420px_at_55%_100%,rgba(255,255,255,0.05),transparent_62%)]"
       />
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-55 dark:opacity-70" />
-      <div className="fixed top-4 right-4 z-10">
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-55 dark:opacity-75" />
+      <div className="fixed top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-10">
         <button
           type="button"
           onClick={onToggleTheme}
           aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="z-glass-panel p-2.5 rounded-xl hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-[var(--z-accent)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          className="p-2.5 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] text-[var(--z-accent)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
         >
           {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
       </div>
 
-      <div className="z-glass-elevated relative w-full max-w-md rounded-2xl p-6 sm:p-8 z-fade-up">
-        <div className="flex items-center gap-3.5 mb-6">
+      <div className="z-glass-elevated relative w-full max-w-[420px] rounded-3xl p-6 sm:p-8 z-fade-up motion-reduce:animate-none">
+        <div className="flex flex-col items-center text-center gap-3 mb-6">
           <BrandMark size="md" glow />
-          <div>
+          <div className="space-y-1">
             <h1 className="text-xl font-semibold tracking-tight text-[var(--z-text-primary)]">
               Z Chatbot
             </h1>
-            <p className="text-sm text-[var(--z-text-secondary)]">
+            <p className="text-xs sm:text-sm text-[var(--z-text-secondary)]">
               Private, web-grounded AI workspace
             </p>
           </div>
@@ -341,7 +341,7 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
         <div
           role="tablist"
           aria-label="Authentication mode"
-          className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[var(--z-input-bg)] border border-[var(--z-border)] mb-6"
+          className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[var(--glass-bg,var(--z-input-bg))] border border-[var(--glass-border,var(--z-border))] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] mb-6"
         >
           <button
             type="button"
@@ -353,10 +353,10 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
               setError(null);
               setNeedsConfirmation(false);
             }}
-            className={`py-2 text-sm font-medium rounded-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
+            className={`py-2 text-sm font-medium rounded-xl transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
               mode === 'signin'
-                ? 'bg-[var(--z-surface-elevated)] text-[var(--z-text-primary)] border border-[var(--z-border-strong)] shadow-xs'
-                : 'text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)]'
+                ? 'bg-white/85 dark:bg-[var(--glass-bg-hover,var(--z-surface-hover))] text-[var(--z-text-primary)] border border-[var(--glass-highlight,var(--z-border-strong))] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                : 'border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)]'
             }`}
           >
             Sign In
@@ -371,10 +371,10 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
               setError(null);
               setNeedsConfirmation(false);
             }}
-            className={`py-2 text-sm font-medium rounded-lg transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
+            className={`py-2 text-sm font-medium rounded-xl transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
               mode === 'signup'
-                ? 'bg-[var(--z-surface-elevated)] text-[var(--z-text-primary)] border border-[var(--z-border-strong)] shadow-xs'
-                : 'text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)]'
+                ? 'bg-white/85 dark:bg-[var(--glass-bg-hover,var(--z-surface-hover))] text-[var(--z-text-primary)] border border-[var(--glass-highlight,var(--z-border-strong))] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
+                : 'border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)]'
             }`}
           >
             Create Account
@@ -383,7 +383,7 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label htmlFor="auth-email" className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]">
+            <label htmlFor="auth-email" className="block text-xs font-medium uppercase tracking-wider mb-1.5 text-[var(--z-text-secondary)]">
               Email
             </label>
             <input
@@ -395,12 +395,12 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:border-[var(--z-border-strong)] focus:ring-1 focus:ring-[var(--z-border)] disabled:opacity-60 transition-colors"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-input-bg))] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:bg-[var(--glass-bg-hover,var(--z-input-bg))] focus:border-[var(--glass-highlight,var(--z-border-strong))] focus-visible:ring-1 focus-visible:ring-[var(--glass-highlight,var(--z-border-strong))] disabled:opacity-60 transition-colors motion-reduce:transition-none"
             />
           </div>
 
           <div>
-            <label htmlFor="auth-password" className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]">
+            <label htmlFor="auth-password" className="block text-xs font-medium uppercase tracking-wider mb-1.5 text-[var(--z-text-secondary)]">
               Password
             </label>
             <input
@@ -413,14 +413,14 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:border-[var(--z-border-strong)] focus:ring-1 focus:ring-[var(--z-border)] disabled:opacity-60 transition-colors"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-input-bg))] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:bg-[var(--glass-bg-hover,var(--z-input-bg))] focus:border-[var(--glass-highlight,var(--z-border-strong))] focus-visible:ring-1 focus-visible:ring-[var(--glass-highlight,var(--z-border-strong))] disabled:opacity-60 transition-colors motion-reduce:transition-none"
             />
           </div>
 
           {error && (
             <div
               role="alert"
-              className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] space-y-2"
+              className="rounded-xl border border-[var(--glass-highlight,var(--z-border-strong))] bg-[var(--z-highlight-soft)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] space-y-2"
             >
               <div className="flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-highlight)]" />
@@ -431,7 +431,7 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
                   type="button"
                   disabled={resending || !email.trim()}
                   onClick={() => void handleResendConfirmation()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--z-surface-elevated)] border border-[var(--z-border)] text-xs font-medium hover:border-[var(--z-border-strong)] disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--glass-bg,var(--z-surface-elevated))] border border-[var(--glass-border,var(--z-border))] text-xs font-medium hover:border-[var(--glass-highlight,var(--z-border-strong))] disabled:opacity-50"
                 >
                   {resending ? <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--z-accent)]" /> : <Mail className="w-3.5 h-3.5 text-[var(--z-accent)]" />}
                   <span>Resend confirmation email</span>
@@ -443,7 +443,7 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
           {notice && (
             <div
               role="status"
-              className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-accent-soft)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-start gap-2"
+              className="rounded-xl border border-[var(--glass-highlight,var(--z-border-strong))] bg-[var(--z-accent-soft)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-start gap-2"
             >
               <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-accent)]" />
               <span>{notice}</span>
@@ -453,7 +453,7 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
           <button
             type="submit"
             disabled={anyBusy || !isSupabaseConfigured}
-            className="w-full py-2.5 px-4 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-sm shadow-sm transition-all duration-150 flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="w-full py-2.5 px-4 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed font-semibold text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-all duration-150 motion-reduce:transition-none motion-reduce:active:scale-100 flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             {loading && <Loader2 className="w-4 h-4 animate-spin" />}
             {mode === 'signin' ? 'Sign In' : 'Create Account'}
@@ -462,18 +462,18 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
 
         {/* Google OAuth Divider & Button */}
         <div className="my-5 flex items-center gap-3">
-          <div className="h-px flex-1 bg-[var(--z-border)]" />
-          <span className="text-xs font-medium uppercase tracking-wider text-[var(--z-text-muted)]">
+          <div className="h-px flex-1 bg-[var(--glass-border,var(--z-border))]" />
+          <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--z-text-muted)]">
             or
           </span>
-          <div className="h-px flex-1 bg-[var(--z-border)]" />
+          <div className="h-px flex-1 bg-[var(--glass-border,var(--z-border))]" />
         </div>
 
         <button
           type="button"
           onClick={() => void handleGoogleSignIn()}
           disabled={anyBusy || !isSupabaseConfigured}
-          className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-[#F5F5F5] active:scale-[0.99] text-slate-900 border border-[var(--z-border-strong)] shadow-xs disabled:opacity-50 disabled:cursor-not-allowed font-medium text-sm transition-all duration-150 flex items-center justify-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-[#F5F5F5] active:scale-[0.99] text-slate-900 border border-[var(--glass-border,var(--z-border-strong))] shadow-xs disabled:opacity-50 disabled:cursor-not-allowed font-medium text-sm transition-all duration-150 motion-reduce:transition-none motion-reduce:active:scale-100 flex items-center justify-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
         >
           {oauthLoading ? (
             <Loader2 className="w-4 h-4 animate-spin text-[#191919]" />

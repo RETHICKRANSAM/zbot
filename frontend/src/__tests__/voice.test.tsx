@@ -1510,6 +1510,89 @@ describe('App Voice Integration, Playback Orchestration & Responsive Controls', 
     expect(screen.getAllByRole('button', { name: /play voice response/i })).toHaveLength(2);
   });
 
+  it('offers browser speech synthesis fallback inside the TTS error alert and plays cleanly on click', async () => {
+    const origSpeechSynth = Object.getOwnPropertyDescriptor(window, 'speechSynthesis');
+    const origUtterance = Object.getOwnPropertyDescriptor(window, 'SpeechSynthesisUtterance');
+
+    const spokenUtterances: Array<{ text: string; rate: number; lang: string; onstart?: () => void; onend?: () => void }> = [];
+    const speakMock = vi.fn((u: { text: string; rate: number; lang: string; onstart?: () => void; onend?: () => void }) => {
+      spokenUtterances.push(u);
+      u.onstart?.();
+    });
+    const cancelMock = vi.fn();
+    const pauseMock = vi.fn();
+    const resumeMock = vi.fn();
+
+    class MockUtterance {
+      text: string;
+      rate = 1;
+      lang = '';
+      onstart?: () => void;
+      onend?: () => void;
+      onpause?: () => void;
+      onresume?: () => void;
+      onerror?: (ev?: unknown) => void;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+
+    Object.defineProperty(window, 'speechSynthesis', {
+      configurable: true,
+      value: {
+        speaking: false,
+        paused: false,
+        speak: speakMock,
+        cancel: cancelMock,
+        pause: pauseMock,
+        resume: resumeMock,
+      },
+    });
+    Object.defineProperty(window, 'SpeechSynthesisUtterance', {
+      configurable: true,
+      value: MockUtterance,
+    });
+
+    try {
+      await renderLoadedConversationApp();
+
+      mockSynthesizeVoice.mockRejectedValueOnce(
+        new ApiError(429, 'voice_quota_exhausted', 'ElevenLabs voice quota exceeded.')
+      );
+
+      fireEvent.click(screen.getAllByRole('button', { name: /play voice response/i })[0]);
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('ElevenLabs voice quota exceeded.');
+
+      const fallbackBtn = screen.getByRole('button', { name: /use browser voice/i });
+      fireEvent.click(fallbackBtn);
+
+      expect(speakMock).toHaveBeenCalledTimes(1);
+      expect(spokenUtterances[0].text.length).toBeGreaterThan(0);
+
+      fireEvent.click(screen.getByRole('button', { name: /pause voice playback/i }));
+      expect(pauseMock).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole('button', { name: /resume voice playback/i }));
+      expect(resumeMock).toHaveBeenCalledTimes(1);
+
+      fireEvent.click(screen.getByRole('button', { name: /stop voice playback/i }));
+      expect(cancelMock).toHaveBeenCalled();
+    } finally {
+      if (origSpeechSynth) {
+        Object.defineProperty(window, 'speechSynthesis', origSpeechSynth);
+      } else {
+        delete (window as unknown as { speechSynthesis?: unknown }).speechSynthesis;
+      }
+      if (origUtterance) {
+        Object.defineProperty(window, 'SpeechSynthesisUtterance', origUtterance);
+      } else {
+        delete (window as unknown as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance;
+      }
+    }
+  });
+
   it('dictates via microphone, lets user edit text in Composer, and sends via streamChat', async () => {
     mockTranscribeVoice.mockResolvedValueOnce({
       text: 'Vanakkam! Explain TypeScript generics',

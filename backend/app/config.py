@@ -125,8 +125,12 @@ class Settings(BaseSettings):
     web_search_max_results: int = Field(default=5, ge=1, le=10)
     web_search_timeout_seconds: float = Field(default=12.0, gt=1.0, le=60.0)
 
-    # Gemini Image Generation & Multimodal Editing
+    # Image Generation & Multimodal Editing (Pollinations / DeepAI / Gemini)
     feature_image_generation: bool = False
+    image_provider: str = "auto"  # "auto" | "pollinations" | "deepai" | "gemini"
+    pollinations_base_url: str = "https://image.pollinations.ai"
+    deepai_api_key: SecretStr = SecretStr("")
+    deepai_base_url: str = "https://api.deepai.org/api"
     gemini_image_api_key: SecretStr = SecretStr("")
     image_model: str = "gemini-2.5-flash-image"
     image_available_models: str = (
@@ -169,6 +173,10 @@ class Settings(BaseSettings):
             models.insert(0, self.image_model)
         return models
 
+    def resolve_deepai_api_key(self) -> str:
+        """Resolve DeepAI API key for image generation/editing from backend env."""
+        return self.deepai_api_key.get_secret_value().strip()
+
     def resolve_image_api_key(self) -> str:
         """Resolve the Gemini API key for image generation (reusing backend .env credentials)."""
         explicit = self.gemini_image_api_key.get_secret_value().strip()
@@ -179,6 +187,30 @@ class Settings(BaseSettings):
         if gemini_provider and gemini_provider.api_key:
             return gemini_provider.api_key
         return self.llm_api_key.get_secret_value().strip()
+
+    def resolve_image_provider(self, model: str | None = None) -> str:
+        """Determine active image backend ('pollinations', 'deepai', or 'gemini') from explicit model or settings."""
+        if model is not None and model.strip():
+            model_norm = model.strip().lower()
+            if model_norm.startswith("pollinations"):
+                return "pollinations"
+            if model_norm.startswith("deepai"):
+                return "deepai"
+            if model_norm.startswith(("gemini", "imagen")):
+                return "gemini"
+
+        configured = (self.image_provider or "auto").strip().lower()
+        if configured in {"pollinations", "deepai", "gemini"}:
+            return configured
+
+        default_norm = (self.image_model or "").strip().lower()
+        if default_norm.startswith("pollinations"):
+            return "pollinations"
+        if default_norm.startswith("deepai"):
+            return "deepai"
+        if self.resolve_deepai_api_key() and not self.gemini_image_api_key.get_secret_value().strip():
+            return "deepai"
+        return "gemini"
 
     @property
     def features_dict(self) -> dict[str, bool]:

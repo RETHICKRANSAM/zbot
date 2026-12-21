@@ -6,6 +6,7 @@ import { MarkdownRenderer } from '../components/MarkdownRenderer';
 import { MessageList } from '../components/MessageList';
 import { SettingsModal } from '../components/SettingsModal';
 import { Sidebar } from '../components/Sidebar';
+import { ApiError, formatNetworkError, streamChat } from '../lib/api';
 import type { FeatureFlags, PublicConfig, UserSettings } from '../types/api';
 
 const R1_FLAGS: FeatureFlags = {
@@ -337,5 +338,63 @@ describe('Monochrome Glassmorphism Redesign UI', () => {
       target: { files: [imgFile] },
     });
     expect(onUploadImage).toHaveBeenCalledWith(imgFile);
+  });
+});
+
+describe('API stream resilience & network error formatting', () => {
+  it('formats browser network errors clearly while preserving ApiError messages', () => {
+    expect(formatNetworkError(new TypeError('network error'))).toMatch(/Connection interrupted/i);
+    expect(formatNetworkError(new TypeError('Failed to fetch'))).toMatch(/Connection interrupted/i);
+    expect(formatNetworkError(new ApiError(429, 'voice_quota_exhausted', 'ElevenLabs voice quota exceeded.'))).toBe(
+      'ElevenLabs voice quota exceeded.'
+    );
+  });
+
+  it('retries initial transient 503 on streamChat and raises stream_interrupted on premature EOF after delta', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const controller = new AbortController();
+    const encoder = new TextEncoder();
+
+    try {
+      // 1st attempt: transient 503 before stream starts; 2nd attempt: partial SSE without done/error
+      fetchSpy.mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }));
+      const truncatedStream = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(
+            encoder.encode(
+              ': keep-alive\n\nevent: delta\ndata: {"message_id":"a1","text":"def hello():"}\n\n'
+            )
+          );
+          c.close();
+        },
+      });
+      fetchSpy.mockResolvedValueOnce(
+        new Response(truncatedStream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      );
+
+      const deltas: string[] = [];
+      await expect(
+        streamChat(
+          'jwt-test',
+          { content: 'write python' },
+          {
+            onMeta: vi.fn(),
+            onRetry: vi.fn(),
+            onDelta: (p) => deltas.push(p.text),
+            onDone: vi.fn(),
+            onError: vi.fn(),
+          },
+          controller.signal
+        )
+      ).rejects.toMatchObject({
+        status: 502,
+        code: 'stream_interrupted',
+      });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(deltas).toEqual(['def hello():']);
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

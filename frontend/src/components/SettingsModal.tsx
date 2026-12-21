@@ -1,5 +1,19 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, Loader2, RotateCcw, Square, Volume2, X } from 'lucide-react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Loader2,
+  RotateCcw,
+  Square,
+  Volume2,
+  X,
+} from 'lucide-react';
 import type {
   PublicConfig,
   ThemeMode,
@@ -82,6 +96,11 @@ function clampVoiceSpeed(value: number): number {
   return Math.min(1.2, Math.max(0.7, Math.round(value * 100) / 100));
 }
 
+function clampMaxTokens(value: number): number {
+  if (!Number.isFinite(value)) return 2048;
+  return Math.min(32768, Math.max(64, Math.round(value)));
+}
+
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -120,7 +139,7 @@ export function SettingsModal({
   const [provider, setProvider] = useState('openai');
   const [model, setModel] = useState('gpt-4o-mini');
   const [temperature, setTemperature] = useState(0.4);
-  const [maxTokens, setMaxTokens] = useState(2048);
+  const [maxTokensInput, setMaxTokensInput] = useState('2048');
   const [systemPrompt, setSystemPrompt] = useState('');
   const [webSearchEnabled, setWebSearchEnabled] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
@@ -136,16 +155,53 @@ export function SettingsModal({
 
   const onStopPreviewVoiceRef = useRef(onStopPreviewVoice);
   onStopPreviewVoiceRef.current = onStopPreviewVoice;
-  const wasOpenRef = useRef(isOpen);
+  const onThemeChangeRef = useRef(onThemeChange);
+  onThemeChangeRef.current = onThemeChange;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const wasOpenRef = useRef(false);
+  const initializedRef = useRef(false);
+  const initialThemeRef = useRef<ThemeMode>('system');
+  const themeEditedRef = useRef(false);
+  const savingRef = useRef(false);
+  const savedTimerRef = useRef<number | null>(null);
+  const dialogPanelRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previousActiveElementRef = useRef<HTMLElement | null>(null);
+
+  const clearSavedTimer = useCallback(() => {
+    if (savedTimerRef.current !== null) {
+      window.clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+  }, []);
+
+  const handleRequestClose = useCallback(() => {
+    if (savingRef.current) return;
+    if (themeEditedRef.current) {
+      themeEditedRef.current = false;
+      onThemeChangeRef.current(initialThemeRef.current);
+    }
+    onCloseRef.current();
+  }, []);
 
   useEffect(() => {
-    if (!isOpen || !settings) return;
+    if (!isOpen) {
+      initializedRef.current = false;
+      themeEditedRef.current = false;
+      return;
+    }
+    if (!settings || initializedRef.current) return;
+
     setDisplayName(settings.display_name || '');
     setTheme(settings.theme);
+    initialThemeRef.current = settings.theme;
+    themeEditedRef.current = false;
     setProvider(settings.provider);
     setModel(settings.model);
     setTemperature(settings.temperature);
-    setMaxTokens(settings.max_tokens);
+    setMaxTokensInput(String(settings.max_tokens));
     setSystemPrompt(settings.system_prompt);
     setWebSearchEnabled(settings.web_search_enabled ?? true);
     setVoiceEnabled(settings.voice_enabled ?? true);
@@ -165,37 +221,105 @@ export function SettingsModal({
     setLocalPreviewError(null);
     setSaveError(null);
     setSavedNotice(false);
+    initializedRef.current = true;
   }, [isOpen, settings, publicConfig]);
 
   useEffect(() => {
-    if (wasOpenRef.current && !isOpen) {
+    if (isOpen && !wasOpenRef.current) {
+      previousActiveElementRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (closeButtonRef.current) {
+        closeButtonRef.current.focus();
+      } else {
+        dialogPanelRef.current?.focus();
+      }
+    } else if (wasOpenRef.current && !isOpen) {
+      clearSavedTimer();
       onStopPreviewVoiceRef.current?.();
       setLocalPreviewStatus('idle');
       setLocalPreviewError(null);
+      const prev = previousActiveElementRef.current;
+      previousActiveElementRef.current = null;
+      if (prev && prev.isConnected) {
+        prev.focus();
+      }
     }
     wasOpenRef.current = isOpen;
-  }, [isOpen]);
+  }, [isOpen, clearSavedTimer]);
 
   useEffect(() => {
     return () => {
+      clearSavedTimer();
       onStopPreviewVoiceRef.current?.();
+      if (wasOpenRef.current) {
+        const prev = previousActiveElementRef.current;
+        previousActiveElementRef.current = null;
+        if (prev && prev.isConnected) {
+          prev.focus();
+        }
+      }
     };
-  }, []);
+  }, [clearSavedTimer]);
 
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleRequestClose();
+        return;
+      }
+
+      if (e.key === 'Tab') {
+        const panel = dialogPanelRef.current;
+        if (!panel) return;
+        const focusables = Array.from(
+          panel.querySelectorAll<HTMLElement>(
+            'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.getAttribute('aria-hidden') !== 'true');
+
+        if (focusables.length === 0) {
+          e.preventDefault();
+          panel.focus();
+          return;
+        }
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+
+        if (e.shiftKey) {
+          if (!active || active === first || !panel.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !panel.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, handleRequestClose]);
 
   if (!isOpen) return null;
 
-  const providers = publicConfig?.providers || [];
+  const providers = publicConfig?.providers?.length
+    ? publicConfig.providers
+    : provider
+    ? [{ id: provider, label: provider, models: model ? [model] : [] }]
+    : [];
   const activeProviderInfo = providers.find((p) => p.id === provider) || providers[0];
-  const modelsForProvider = activeProviderInfo?.models || (model ? [model] : []);
+  const modelsForProvider = activeProviderInfo?.models?.length
+    ? activeProviderInfo.models.includes(model) || !model
+      ? activeProviderInfo.models
+      : [model, ...activeProviderInfo.models]
+    : model
+    ? [model]
+    : [];
 
   const handleProviderChange = (nextProvider: string) => {
     setProvider(nextProvider);
@@ -206,11 +330,11 @@ export function SettingsModal({
   };
 
   const handleResetDefaults = () => {
-    if (!publicConfig) return;
+    if (!publicConfig || saving) return;
     setProvider(publicConfig.default_provider);
     setModel(publicConfig.default_model);
     setTemperature(publicConfig.default_temperature);
-    setMaxTokens(publicConfig.default_max_tokens);
+    setMaxTokensInput(String(publicConfig.default_max_tokens));
     setSystemPrompt(publicConfig.default_system_prompt);
     if (publicConfig.features.voice) {
       setVoiceEnabled(true);
@@ -260,7 +384,7 @@ export function SettingsModal({
       }
       return;
     }
-    if (!onPreviewVoice || effectivePreviewStatus === 'loading') return;
+    if (!onPreviewVoice || effectivePreviewStatus === 'loading' || saving) return;
 
     if (!isControlledPreview) {
       setLocalPreviewError(null);
@@ -287,9 +411,21 @@ export function SettingsModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
+
+    const trimmedTokens = maxTokensInput.trim();
+    const parsedMaxTokens = trimmedTokens === '' ? NaN : Number(trimmedTokens);
+    const resolvedMaxTokens = Number.isFinite(parsedMaxTokens)
+      ? clampMaxTokens(parsedMaxTokens)
+      : clampMaxTokens(settings?.max_tokens ?? publicConfig?.default_max_tokens ?? 2048);
+
+    setMaxTokensInput(String(resolvedMaxTokens));
+    savingRef.current = true;
     setSaving(true);
     setSaveError(null);
     setSavedNotice(false);
+    clearSavedTimer();
+
     try {
       await onSave({
         display_name: displayName.trim(),
@@ -297,7 +433,7 @@ export function SettingsModal({
         provider,
         model,
         temperature,
-        max_tokens: maxTokens,
+        max_tokens: resolvedMaxTokens,
         system_prompt: systemPrompt.trim(),
         ...(publicConfig?.features.web_search ? { web_search_enabled: webSearchEnabled } : {}),
         ...(publicConfig?.features.voice
@@ -310,95 +446,155 @@ export function SettingsModal({
             }
           : {}),
       });
+      initialThemeRef.current = theme;
+      themeEditedRef.current = false;
       onThemeChange(theme);
       setSavedNotice(true);
-      setTimeout(() => setSavedNotice(false), 2000);
+      savedTimerRef.current = window.setTimeout(() => {
+        setSavedNotice(false);
+        savedTimerRef.current = null;
+      }, 2000);
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Failed to save settings.');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const inputClass =
-    'w-full px-3.5 py-2.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:border-[var(--z-border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] transition-colors';
+    'w-full min-h-[42px] px-3.5 py-2.5 rounded-xl border border-[var(--glass-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] hover:border-[var(--glass-highlight)] focus:outline-none focus:border-[var(--glass-highlight)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors';
 
   const optionClass = 'bg-[var(--z-bg)] text-[var(--z-text-primary)]';
+
+  const checkboxSwitchClass =
+    "relative inline-flex h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full border border-[var(--z-border-strong)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] transition-colors duration-200 motion-reduce:transition-none checked:bg-[var(--z-accent)] checked:border-[var(--z-accent)] before:content-[''] before:pointer-events-none before:block before:h-4 before:w-4 before:rounded-full before:bg-[var(--z-text-secondary)] before:transition-transform before:duration-200 motion-reduce:before:transition-none before:translate-x-[3px] before:translate-y-[3px] checked:before:translate-x-[23px] checked:before:bg-[var(--z-accent-contrast)] after:content-[''] after:absolute after:-inset-y-2.5 after:inset-x-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)] disabled:opacity-50 disabled:cursor-not-allowed";
+
+  const rangeInputClass =
+    'w-full h-2 rounded-full appearance-none cursor-pointer bg-[var(--z-border-strong)] accent-[var(--z-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)] disabled:opacity-50 disabled:cursor-not-allowed [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--z-text-primary)] [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-[var(--z-bg)] [&::-webkit-slider-thumb]:shadow-sm [&::-webkit-slider-thumb]:transition-transform [&::-webkit-slider-thumb]:hover:scale-110 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[var(--z-text-primary)] [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-[var(--z-bg)]';
+
+  const temperaturePct = Math.min(100, Math.max(0, (temperature / 2) * 100));
+  const voiceSpeedPct = Math.min(100, Math.max(0, ((voiceSpeed - 0.7) / 0.5) * 100));
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#090909]/70 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] bg-[#080808]/60 backdrop-blur-[6px]"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) handleRequestClose();
       }}
     >
-      <div className="z-glass-elevated backdrop-blur-[24px] w-full max-w-xl max-h-[90vh] flex flex-col overflow-hidden rounded-2xl text-[var(--z-text-primary)] z-fade-up">
-        <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-[var(--z-border)]">
-          <h2 id="settings-modal-title" className="text-lg font-semibold tracking-tight text-[var(--z-text-primary)]">
+      <div
+        ref={dialogPanelRef}
+        tabIndex={-1}
+        className="z-glass-elevated w-full max-w-xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl border border-[var(--glass-border)] bg-[var(--z-modal-bg)] backdrop-blur-[24px] shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_20px_50px_rgba(0,0,0,0.16)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_24px_60px_rgba(0,0,0,0.72)] text-[var(--z-text-primary)] focus:outline-none z-fade-up motion-reduce:animate-none"
+      >
+        <div className="sticky top-0 z-10 shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--glass-border)] bg-[var(--glass-bg)]">
+          <h2
+            id="settings-modal-title"
+            className="text-lg font-semibold tracking-tight text-[var(--z-text-primary)] truncate"
+          >
             Settings
           </h2>
           <button
+            ref={closeButtonRef}
             type="button"
-            onClick={onClose}
+            disabled={saving}
+            onClick={handleRequestClose}
             aria-label="Close settings"
-            className="p-1.5 rounded-xl text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="h-10 w-10 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-xl text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="p-6 overflow-y-auto flex-1">
-          {loading ? (
+        {loading ? (
+          <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
             <div className="py-12 flex items-center justify-center gap-2 text-sm text-[var(--z-text-secondary)]">
               <Loader2 className="w-4 h-4 animate-spin text-[var(--z-accent)]" />
               <span>Loading settings...</span>
             </div>
-          ) : error ? (
-            <div className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] p-4 text-sm text-[var(--z-text-primary)] flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-highlight)]" />
-                <span>{error}</span>
+          </div>
+        ) : error ? (
+          <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg-hover)] p-4 text-sm text-[var(--z-text-primary)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                <AlertCircle className="w-4 h-4 mt-0.5 sm:mt-0 shrink-0 text-[var(--z-text-primary)]" />
+                <span className="min-w-0 break-words">{error}</span>
               </div>
               <button
                 type="button"
                 onClick={onRetryLoad}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--z-surface-elevated)] border border-[var(--z-border)] hover:border-[var(--z-border-strong)] text-xs font-medium text-[var(--z-text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                 <span>Retry</span>
               </button>
             </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-5">
+          </div>
+        ) : !settings ? (
+          <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg-hover)] p-4 text-sm text-[var(--z-text-primary)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+                <AlertCircle className="w-4 h-4 mt-0.5 sm:mt-0 shrink-0 text-[var(--z-text-primary)]" />
+                <span className="min-w-0 break-words">Settings are currently unavailable.</span>
+              </div>
+              <button
+                type="button"
+                onClick={onRetryLoad}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                <span>Retry</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+            <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0 space-y-5">
               {/* Theme & Display Name */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="settings-display-name" className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]">
+                <div className="min-w-0">
+                  <label
+                    htmlFor="settings-display-name"
+                    className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]"
+                  >
                     Display Name
                   </label>
                   <input
                     id="settings-display-name"
                     type="text"
                     maxLength={100}
+                    disabled={saving}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     className={inputClass}
                   />
                 </div>
 
-                <div>
-                  <label htmlFor="settings-theme" className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]">
+                <div className="min-w-0">
+                  <label
+                    htmlFor="settings-theme"
+                    className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]"
+                  >
                     Theme
                   </label>
                   <select
                     id="settings-theme"
+                    disabled={saving}
                     value={theme}
                     onChange={(e) => {
                       const next = e.target.value as ThemeMode;
                       setTheme(next);
+                      themeEditedRef.current = next !== initialThemeRef.current;
                       onThemeChange(next);
                     }}
                     className={inputClass}
@@ -412,12 +608,16 @@ export function SettingsModal({
 
               {/* Provider & Model (F5) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="settings-provider" className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]">
+                <div className="min-w-0">
+                  <label
+                    htmlFor="settings-provider"
+                    className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]"
+                  >
                     Provider
                   </label>
                   <select
                     id="settings-provider"
+                    disabled={saving}
                     value={provider}
                     onChange={(e) => handleProviderChange(e.target.value)}
                     className={inputClass}
@@ -430,12 +630,16 @@ export function SettingsModal({
                   </select>
                 </div>
 
-                <div>
-                  <label htmlFor="settings-model" className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]">
+                <div className="min-w-0">
+                  <label
+                    htmlFor="settings-model"
+                    className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]"
+                  >
                     Model
                   </label>
                   <select
                     id="settings-model"
+                    disabled={saving}
                     value={model}
                     onChange={(e) => setModel(e.target.value)}
                     className={inputClass}
@@ -451,31 +655,41 @@ export function SettingsModal({
 
               {/* Temperature & Max Tokens */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <div className="flex justify-between items-center mb-1.5">
-                    <label htmlFor="settings-temperature" className="text-sm font-medium text-[var(--z-text-primary)]">
+                <div className="min-w-0">
+                  <div className="flex justify-between items-center mb-1.5 gap-2">
+                    <label
+                      htmlFor="settings-temperature"
+                      className="text-sm font-medium text-[var(--z-text-primary)]"
+                    >
                       Temperature
                     </label>
-                    <span className="px-2 py-0.5 rounded-md bg-[var(--z-accent-soft)] border border-[var(--z-border)] text-xs font-mono font-medium text-[var(--z-accent)]">
+                    <span className="px-2 py-0.5 rounded-md bg-[var(--glass-bg)] border border-[var(--glass-border)] text-xs font-mono font-medium text-[var(--z-accent)]">
                       {temperature.toFixed(1)}
                     </span>
                   </div>
-                  <div className="h-[42px] flex items-center px-3 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] focus-within:border-[var(--z-border-strong)] transition-colors">
+                  <div className="min-h-[42px] flex items-center px-3.5 rounded-xl border border-[var(--glass-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] focus-within:border-[var(--glass-highlight)] transition-colors">
                     <input
                       id="settings-temperature"
                       type="range"
                       min={0}
                       max={2}
                       step={0.1}
+                      disabled={saving}
                       value={temperature}
                       onChange={(e) => setTemperature(parseFloat(e.target.value))}
-                      className="w-full accent-[var(--z-accent)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] rounded"
+                      style={{
+                        background: `linear-gradient(to right, var(--z-accent) ${temperaturePct}%, var(--z-border-strong) ${temperaturePct}%)`,
+                      }}
+                      className={rangeInputClass}
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label htmlFor="settings-max-tokens" className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]">
+                <div className="min-w-0">
+                  <label
+                    htmlFor="settings-max-tokens"
+                    className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]"
+                  >
                     Max Tokens
                   </label>
                   <input
@@ -484,8 +698,20 @@ export function SettingsModal({
                     min={64}
                     max={32768}
                     step={64}
-                    value={maxTokens}
-                    onChange={(e) => setMaxTokens(Number(e.target.value) || 2048)}
+                    disabled={saving}
+                    value={maxTokensInput}
+                    onChange={(e) => setMaxTokensInput(e.target.value)}
+                    onBlur={() => {
+                      const trimmed = maxTokensInput.trim();
+                      const parsed = trimmed === '' ? NaN : Number(trimmed);
+                      if (!Number.isFinite(parsed)) {
+                        setMaxTokensInput(
+                          String(settings.max_tokens ?? publicConfig?.default_max_tokens ?? 2048)
+                        );
+                      } else {
+                        setMaxTokensInput(String(clampMaxTokens(parsed)));
+                      }
+                    }}
                     className={inputClass}
                   />
                 </div>
@@ -493,14 +719,18 @@ export function SettingsModal({
 
               {/* System Prompt */}
               <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label htmlFor="settings-system-prompt" className="text-sm font-medium text-[var(--z-text-primary)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="settings-system-prompt"
+                    className="text-sm font-medium text-[var(--z-text-primary)]"
+                  >
                     System Prompt
                   </label>
                   <button
                     type="button"
+                    disabled={saving || !publicConfig}
                     onClick={handleResetDefaults}
-                    className="text-xs font-medium text-[var(--z-accent)] hover:text-[var(--z-accent-hover)] underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] rounded"
+                    className="min-h-[32px] px-1.5 -mr-1.5 text-xs font-medium text-[var(--z-accent)] hover:text-[var(--z-accent-hover)] disabled:opacity-50 disabled:cursor-not-allowed underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] rounded"
                   >
                     Reset model defaults
                   </button>
@@ -509,6 +739,7 @@ export function SettingsModal({
                   id="settings-system-prompt"
                   rows={4}
                   maxLength={4000}
+                  disabled={saving}
                   value={systemPrompt}
                   onChange={(e) => setSystemPrompt(e.target.value)}
                   className={`${inputClass} leading-relaxed`}
@@ -516,32 +747,42 @@ export function SettingsModal({
               </div>
 
               {publicConfig?.features.web_search && (
-                <div className="z-glass-panel backdrop-blur-[24px] flex items-center justify-between gap-4 rounded-xl px-4 py-3.5">
-                  <div>
-                    <label htmlFor="settings-web-search" className="block text-sm font-medium text-[var(--z-text-primary)]">
-                      Real-Time Web Search
-                    </label>
-                    <p className="text-xs mt-0.5 text-[var(--z-text-secondary)]">
-                      Allow Z Chatbot to run live web searches for current facts and clickable sources.
-                    </p>
-                  </div>
-                  <input
-                    id="settings-web-search"
-                    type="checkbox"
-                    checked={webSearchEnabled}
-                    onChange={(e) => setWebSearchEnabled(e.target.checked)}
-                    className="h-4 w-4 accent-[var(--z-accent)] rounded cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                <div className="pt-4 border-t border-[var(--glass-border)]">
+                  <div
+                    aria-hidden="true"
+                    className="h-px w-full bg-[var(--glass-bg)] -mt-4 mb-4"
                   />
+                  <div className="flex items-center justify-between gap-4 py-1">
+                    <div className="min-w-0 flex-1">
+                      <label
+                        htmlFor="settings-web-search"
+                        className="block text-sm font-medium text-[var(--z-text-primary)] cursor-pointer"
+                      >
+                        Real-Time Web Search
+                      </label>
+                      <p className="text-xs mt-0.5 text-[var(--z-text-secondary)]">
+                        Allow Z Chatbot to run live web searches for current facts and clickable sources.
+                      </p>
+                    </div>
+                    <input
+                      id="settings-web-search"
+                      type="checkbox"
+                      disabled={saving}
+                      checked={webSearchEnabled}
+                      onChange={(e) => setWebSearchEnabled(e.target.checked)}
+                      className={checkboxSwitchClass}
+                    />
+                  </div>
                 </div>
               )}
 
               {publicConfig?.features.voice && (
                 <section
                   aria-labelledby="settings-voice-heading"
-                  className="z-glass-panel backdrop-blur-[24px] rounded-xl p-4 space-y-4"
+                  className="pt-5 border-t border-[var(--glass-border)] space-y-4"
                 >
-                  <div className="flex items-center justify-between gap-2 border-b border-[var(--z-border)] pb-3">
-                    <div>
+                  <div className="flex items-center justify-between gap-2 pb-1">
+                    <div className="min-w-0">
                       <h3
                         id="settings-voice-heading"
                         className="text-sm font-semibold text-[var(--z-text-primary)]"
@@ -555,10 +796,10 @@ export function SettingsModal({
                   </div>
 
                   <div className="flex items-center justify-between gap-4">
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <label
                         htmlFor="settings-voice-enabled"
-                        className="block text-sm font-medium text-[var(--z-text-primary)]"
+                        className="block text-sm font-medium text-[var(--z-text-primary)] cursor-pointer"
                       >
                         Enable Voice Responses
                       </label>
@@ -569,6 +810,7 @@ export function SettingsModal({
                     <input
                       id="settings-voice-enabled"
                       type="checkbox"
+                      disabled={saving}
                       checked={voiceEnabled}
                       onChange={(e) => {
                         const checked = e.target.checked;
@@ -580,12 +822,12 @@ export function SettingsModal({
                           }
                         }
                       }}
-                      className="h-4 w-4 accent-[var(--z-accent)] rounded cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                      className={checkboxSwitchClass}
                     />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
+                    <div className="min-w-0">
                       <label
                         htmlFor="settings-voice-id"
                         className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]"
@@ -594,6 +836,7 @@ export function SettingsModal({
                       </label>
                       <select
                         id="settings-voice-id"
+                        disabled={saving}
                         value={voiceId}
                         onChange={(e) => {
                           setVoiceId(e.target.value);
@@ -610,13 +853,13 @@ export function SettingsModal({
                         ))}
                       </select>
                       {selectedVoiceOption && (
-                        <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--z-text-muted)]">
+                        <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--z-text-muted)] break-words">
                           {selectedVoiceOption.description} · Best for {selectedVoiceOption.recommended_for}
                         </p>
                       )}
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                       <label
                         htmlFor="settings-voice-language"
                         className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]"
@@ -625,6 +868,7 @@ export function SettingsModal({
                       </label>
                       <select
                         id="settings-voice-language"
+                        disabled={saving}
                         value={voiceLanguage}
                         onChange={(e) => {
                           setVoiceLanguage(e.target.value as VoiceLanguagePreference);
@@ -647,10 +891,10 @@ export function SettingsModal({
                   </div>
 
                   <div className="flex items-center justify-between gap-4">
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <label
                         htmlFor="settings-voice-auto-detect"
-                        className="block text-sm font-medium text-[var(--z-text-primary)]"
+                        className="block text-sm font-medium text-[var(--z-text-primary)] cursor-pointer"
                       >
                         Automatic Language Detection
                       </label>
@@ -661,35 +905,40 @@ export function SettingsModal({
                     <input
                       id="settings-voice-auto-detect"
                       type="checkbox"
+                      disabled={saving}
                       checked={voiceAutoDetect}
                       onChange={(e) => setVoiceAutoDetect(e.target.checked)}
-                      className="h-4 w-4 accent-[var(--z-accent)] rounded cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                      className={checkboxSwitchClass}
                     />
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] items-end gap-4">
-                    <div>
-                      <div className="flex justify-between items-center mb-1.5">
+                    <div className="min-w-0">
+                      <div className="flex justify-between items-center mb-1.5 gap-2">
                         <label
                           htmlFor="settings-voice-speed"
                           className="text-sm font-medium text-[var(--z-text-primary)]"
                         >
                           Speaking Speed
                         </label>
-                        <span className="px-2 py-0.5 rounded-md bg-[var(--z-accent-soft)] border border-[var(--z-border)] text-xs font-mono font-medium text-[var(--z-accent)]">
+                        <span className="px-2 py-0.5 rounded-md bg-[var(--glass-bg)] border border-[var(--glass-border)] text-xs font-mono font-medium text-[var(--z-accent)]">
                           {voiceSpeed.toFixed(2)}x
                         </span>
                       </div>
-                      <div className="h-[42px] flex items-center px-3 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] focus-within:border-[var(--z-border-strong)] transition-colors">
+                      <div className="min-h-[42px] flex items-center px-3.5 rounded-xl border border-[var(--glass-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] focus-within:border-[var(--glass-highlight)] transition-colors">
                         <input
                           id="settings-voice-speed"
                           type="range"
                           min={0.7}
                           max={1.2}
                           step={0.05}
+                          disabled={saving}
                           value={voiceSpeed}
                           onChange={(e) => setVoiceSpeed(clampVoiceSpeed(parseFloat(e.target.value)))}
-                          className="w-full accent-[var(--z-accent)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] rounded"
+                          style={{
+                            background: `linear-gradient(to right, var(--z-accent) ${voiceSpeedPct}%, var(--z-border-strong) ${voiceSpeedPct}%)`,
+                          }}
+                          className={rangeInputClass}
                         />
                       </div>
                     </div>
@@ -697,6 +946,7 @@ export function SettingsModal({
                     <button
                       type="button"
                       disabled={
+                        saving ||
                         (!onPreviewVoice && effectivePreviewStatus !== 'playing') ||
                         effectivePreviewStatus === 'loading'
                       }
@@ -707,7 +957,7 @@ export function SettingsModal({
                           : 'Play voice preview'
                       }
                       onClick={() => void handlePreviewClick()}
-                      className="h-[42px] inline-flex items-center justify-center gap-2 px-4 rounded-xl border border-[var(--z-border)] bg-[var(--z-surface-elevated)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold text-[var(--z-text-primary)] transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                      className="min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 rounded-xl border border-[var(--glass-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold text-[var(--z-text-primary)] transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                     >
                       {effectivePreviewStatus === 'loading' ? (
                         <>
@@ -731,10 +981,10 @@ export function SettingsModal({
                   {effectivePreviewError && (
                     <div
                       role="alert"
-                      className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] px-3 py-2 text-xs text-[var(--z-text-primary)] flex items-center gap-2"
+                      className="rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg-hover)] px-3 py-2 text-xs text-[var(--z-text-primary)] flex items-start gap-2"
                     >
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[var(--z-highlight)]" />
-                      <span className="break-words">{effectivePreviewError}</span>
+                      <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--z-text-primary)]" />
+                      <span className="min-w-0 break-words">{effectivePreviewError}</span>
                     </div>
                   )}
                 </section>
@@ -743,43 +993,44 @@ export function SettingsModal({
               {saveError && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-center gap-2"
+                  className="rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg-hover)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-start gap-2.5"
                 >
-                  <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-highlight)]" />
-                  <span>{saveError}</span>
+                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-text-primary)]" />
+                  <span className="min-w-0 break-words">{saveError}</span>
                 </div>
               )}
 
               {savedNotice && (
                 <div
                   role="status"
-                  className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-accent-soft)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-center gap-2"
+                  className="rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg-hover)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-center gap-2.5"
                 >
                   <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--z-accent)]" />
                   <span>Settings saved.</span>
                 </div>
               )}
+            </div>
 
-              <div className="flex justify-end gap-2.5 pt-3 border-t border-[var(--z-border)]">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 rounded-xl border border-[var(--z-border)] bg-[var(--z-surface)] text-sm font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
-                >
-                  Close
-                </button>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)]"
-                >
-                  {saving && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>Save Settings</span>
-                </button>
-              </div>
-            </form>
-          )}
-        </div>
+            <div className="sticky bottom-0 z-10 shrink-0 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 px-4 sm:px-6 py-3.5 border-t border-[var(--glass-border)] bg-[var(--glass-bg)]">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={handleRequestClose}
+                className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center px-4 py-2 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] text-sm font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              >
+                Close
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)]"
+              >
+                {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>Save Settings</span>
+              </button>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   );

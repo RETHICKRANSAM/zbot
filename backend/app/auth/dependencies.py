@@ -106,30 +106,48 @@ _jwks_cache = _JWKSCache()
 
 
 class _VerifiedTokenCache:
-    """Short-lived LRU cache for Supabase /auth/v1/user fallback lookups, keyed per client + SHA-256 token hash."""
+    """Short-lived LRU cache for Supabase /auth/v1/user fallback lookups, weakly scoped per AsyncClient + SHA-256 token hash."""
 
     def __init__(self, max_entries: int = 256, max_ttl_seconds: float = 45.0) -> None:
         self.max_entries = max_entries
         self.max_ttl_seconds = max_ttl_seconds
-        self._items: OrderedDict[tuple[int, str], tuple[float, AuthenticatedUser]] = OrderedDict()
+        self._clients: WeakKeyDictionary[httpx.AsyncClient, OrderedDict[str, tuple[float, AuthenticatedUser]]] = (
+            WeakKeyDictionary()
+        )
 
     @staticmethod
-    def _make_key(token: str, http_client: httpx.AsyncClient) -> tuple[int, str]:
-        return (id(http_client), hashlib.sha256(token.encode("utf-8")).hexdigest())
+    def _token_hash(token: str) -> str:
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    def _bucket(self, http_client: httpx.AsyncClient) -> OrderedDict[str, tuple[float, AuthenticatedUser]] | None:
+        try:
+            bucket = self._clients.get(http_client)
+            if bucket is None:
+                bucket = OrderedDict()
+                self._clients[http_client] = bucket
+            return bucket
+        except TypeError:
+            return None
 
     def get(self, token: str, http_client: httpx.AsyncClient) -> AuthenticatedUser | None:
-        key = self._make_key(token, http_client)
-        entry = self._items.get(key)
+        bucket = self._bucket(http_client)
+        if bucket is None:
+            return None
+        key = self._token_hash(token)
+        entry = bucket.get(key)
         if entry is None:
             return None
         expires_at, user = entry
         if time.monotonic() >= expires_at:
-            self._items.pop(key, None)
+            bucket.pop(key, None)
             return None
-        self._items.move_to_end(key)
+        bucket.move_to_end(key)
         return user
 
     def put(self, token: str, http_client: httpx.AsyncClient, user: AuthenticatedUser) -> None:
+        bucket = self._bucket(http_client)
+        if bucket is None:
+            return
         ttl = self.max_ttl_seconds
         try:
             unverified = jwt.decode(token, options={"verify_signature": False, "verify_exp": False})
@@ -142,11 +160,11 @@ class _VerifiedTokenCache:
         except Exception:
             ttl = min(ttl, 15.0)
 
-        key = self._make_key(token, http_client)
-        self._items[key] = (time.monotonic() + ttl, user)
-        self._items.move_to_end(key)
-        while len(self._items) > self.max_entries:
-            self._items.popitem(last=False)
+        key = self._token_hash(token)
+        bucket[key] = (time.monotonic() + ttl, user)
+        bucket.move_to_end(key)
+        while len(bucket) > self.max_entries:
+            bucket.popitem(last=False)
 
 
 _verified_token_cache = _VerifiedTokenCache()

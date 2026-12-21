@@ -23,7 +23,11 @@ def _get_chat_service(request: Request, settings: Settings = Depends(get_setting
     db = SupabaseUserDB(settings=settings, http_client=http_client)
     llm = LLMService(settings=settings, http_client=http_client, genai_client_factory=genai_client_factory)
     web_search = TavilySearchService(settings=settings, http_client=http_client)
-    image_service = GeminiImageService(settings=settings, genai_client_factory=genai_client_factory)
+    image_service = GeminiImageService(
+        settings=settings,
+        genai_client_factory=genai_client_factory,
+        http_client=http_client,
+    )
     image_storage = ImageStorageService(settings=settings, db=db, http_client=http_client)
     return ChatService(
         settings=settings,

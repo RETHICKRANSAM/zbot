@@ -27,6 +27,8 @@ services:
         value: gemini-3.5-flash-lite
       - key: LLM_AVAILABLE_MODELS
         value: gemini-3.5-flash-lite,gemini-3.5-flash
+      - key: LLM_MAX_RETRIES
+        value: "5"
       - key: FEATURE_WEB_SEARCH
         value: "true"
       - key: WEB_SEARCH_PROVIDER
@@ -35,8 +37,12 @@ services:
         sync: false
       - key: FEATURE_IMAGE_GENERATION
         value: "true"
+      - key: IMAGE_PROVIDER
+        value: pollinations
       - key: IMAGE_MODEL
-        value: gemini-2.5-flash-image
+        value: pollinations-flux
+      - key: IMAGE_AVAILABLE_MODELS
+        value: pollinations-flux,pollinations-turbo,deepai-standard,deepai-hd,deepai-genius,gemini-2.5-flash-image
       - key: FEATURE_VOICE
         value: "true"
       - key: ELEVENLABS_API_KEY
@@ -44,6 +50,6 @@ services:
       - key: ELEVENLABS_STT_MODEL
         value: scribe_v2
       - key: ELEVENLABS_TTS_MODEL
-        value: eleven_multilingual_v2
+        value: eleven_flash_v2_5
       - key: ELEVENLABS_VOICE_ID
-        value: EXAVITQu4vr4xnSDxMaL
+        value: Xb7hH8MSUJpSbSDYk0k2

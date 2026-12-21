@@ -493,3 +493,189 @@ async def test_chat_image_persistence_rehydration_and_stream_routing(make_test_a
         assert "Web search temporarily unavailable" not in err_stream.text
 
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_deepai_generation_editing_chat_routing_and_error_handling(store) -> None:
+    """DeepAI text2img, image-editor, chat image routing, 402 Pro/quota errors, and SSRF guards work cleanly."""
+    from app.config import Settings
+    from app.main import create_app
+
+    captured_requests: list[tuple[str, dict[str, str], bytes]] = []
+    mode = "ok"
+
+    def deepai_router(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.startswith("https://mock.supabase.co/rest/v1/"):
+            return store.handle_rest(request)
+        if url.startswith("https://mock.supabase.co/storage/v1/"):
+            return store.handle_storage(request)
+        if url == "https://api.deepai.org/api/text2img":
+            captured_requests.append((url, dict(request.headers), bytes(request.content)))
+            if mode == "pro_402":
+                return httpx.Response(
+                    402,
+                    json={"status": "APIs are only available for Pro members in good standing"},
+                )
+            if mode == "untrusted_url":
+                return httpx.Response(200, json={"id": "job-bad", "output_url": "https://evil.example/payload.png"})
+            return httpx.Response(200, json={"id": "job-1", "output_url": "https://api.deepai.org/job-view-file/job-1/output.jpg"})
+        if url == "https://api.deepai.org/api/image-editor":
+            captured_requests.append((url, dict(request.headers), bytes(request.content)))
+            return httpx.Response(200, json={"id": "job-2", "output_url": "https://api.deepai.org/job-view-file/job-2/edited.png"})
+        if url == "https://api.deepai.org/job-view-file/job-1/output.jpg":
+            return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=VALID_JPEG_BYTES)
+        if url == "https://api.deepai.org/job-view-file/job-2/edited.png":
+            return httpx.Response(200, headers={"content-type": "image/png"}, content=VALID_PNG_BYTES)
+        return httpx.Response(404, json={"error": "Unexpected URL"})
+
+    cfg = Settings(
+        _env_file=None,
+        supabase_url="https://mock.supabase.co",
+        supabase_anon_key="mock-anon-key",
+        supabase_jwt_secret="test-super-secret-jwt-key-minimum-32-bytes",
+        feature_image_generation=True,
+        image_provider="deepai",
+        deepai_api_key="deepai-secret-test-key",
+        image_model="deepai-standard",
+        image_available_models="deepai-standard,deepai-hd,deepai-genius",
+        llm_provider="openai",
+        llm_api_key="sk-test-key",
+        llm_retry_base_delay_seconds=0.01,
+    )
+    hc = httpx.AsyncClient(transport=httpx.MockTransport(deepai_router))
+    app = create_app(settings=cfg, http_client=hc)
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        # 1. Text-to-image generation with 16:9 maps to 1280x720 and sends api-key header
+        gen_res = await api.post(
+            "/api/images/generate",
+            json={"prompt": "Minimal obsidian cube", "aspect_ratio": "16:9"},
+            headers=headers,
+        )
+        assert gen_res.status_code == 201
+        gen_data = gen_res.json()
+        assert gen_data["model"] == "deepai-standard"
+        assert gen_data["mime_type"] == "image/jpeg"
+        assert "deepai-secret-test-key" not in gen_res.text
+
+        post_url, req_headers, req_body = captured_requests[0]
+        assert post_url == "https://api.deepai.org/api/text2img"
+        assert req_headers["api-key"] == "deepai-secret-test-key"
+        assert b"1280" in req_body and b"720" in req_body
+
+        # 2. Image editing against DeepAI image-editor + chained edit preserves original_image_id
+        edit_res = await api.post(
+            "/api/images/edit",
+            data={"prompt": "Add dramatic top rim light", "aspect_ratio": "1:1", "model": "deepai-genius"},
+            files={"file": ("input.png", VALID_PNG_BYTES, "image/png")},
+            headers=headers,
+        )
+        assert edit_res.status_code == 201
+        edit_data = edit_res.json()
+        assert edit_data["image"]["model"] == "deepai-genius"
+        assert edit_data["original_image"]["image_type"] == "uploaded"
+        assert edit_data["image"]["original_image_id"] == edit_data["original_image"]["id"]
+
+        # 3. Chat intent routes to DeepAI seamlessly
+        chat_res = await api.post(
+            "/api/chat/stream",
+            json={"content": "Create an image of misty mountain peaks"},
+            headers=headers,
+        )
+        assert chat_res.status_code == 200
+        assert "event: image_status" in chat_res.text
+        assert "deepai-standard" in chat_res.text
+
+        # 4. SSRF guard rejects untrusted output_url host
+        mode = "untrusted_url"
+        bad_url_res = await api.post("/api/images/generate", json={"prompt": "Bad URL"}, headers=headers)
+        assert bad_url_res.status_code == 502
+        assert bad_url_res.json()["error"]["code"] == "image_not_returned"
+
+        # 5. DeepAI 402 Pro/credit error maps honestly without leaking API key
+        mode = "pro_402"
+        pro_res = await api.post("/api/images/generate", json={"prompt": "Needs Pro"}, headers=headers)
+        assert pro_res.status_code == 402
+        assert pro_res.json()["error"]["code"] == "image_quota_exhausted"
+        assert "deepai.org/dashboard" in pro_res.json()["error"]["message"]
+        assert "deepai-secret-test-key" not in pro_res.text
+
+    await hc.aclose()
+
+
+@pytest.mark.asyncio
+async def test_pollinations_free_generation_chat_routing_and_edit_guard(store) -> None:
+    """Free Pollinations provider generates text2img, routes chat image prompts, and explains edit limitation."""
+    from app.config import Settings
+    from app.main import create_app
+
+    captured_urls: list[httpx.URL] = []
+
+    def pollinations_router(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.startswith("https://mock.supabase.co/rest/v1/"):
+            return store.handle_rest(request)
+        if url.startswith("https://mock.supabase.co/storage/v1/"):
+            return store.handle_storage(request)
+        if url.startswith("https://image.pollinations.ai/prompt/"):
+            captured_urls.append(request.url)
+            return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=VALID_JPEG_BYTES)
+        return httpx.Response(404, json={"error": "Unexpected URL"})
+
+    cfg = Settings(
+        _env_file=None,
+        supabase_url="https://mock.supabase.co",
+        supabase_anon_key="mock-anon-key",
+        supabase_jwt_secret="test-super-secret-jwt-key-minimum-32-bytes",
+        feature_image_generation=True,
+        image_provider="pollinations",
+        image_model="pollinations-flux",
+        image_available_models="pollinations-flux,pollinations-turbo",
+        llm_provider="openai",
+        llm_api_key="sk-test-key",
+        llm_retry_base_delay_seconds=0.01,
+    )
+    hc = httpx.AsyncClient(transport=httpx.MockTransport(pollinations_router))
+    app = create_app(settings=cfg, http_client=hc)
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        # 1. Text-to-image generation via Pollinations (no API key required)
+        gen_res = await api.post(
+            "/api/images/generate",
+            json={"prompt": "Minimal obsidian cube", "aspect_ratio": "16:9"},
+            headers=headers,
+        )
+        assert gen_res.status_code == 201
+        gen_data = gen_res.json()
+        assert gen_data["model"] == "pollinations-flux"
+        assert gen_data["mime_type"] == "image/jpeg"
+        assert len(captured_urls) == 1
+        assert captured_urls[0].params["width"] == "1280"
+        assert captured_urls[0].params["height"] == "720"
+        assert captured_urls[0].params["model"] == "flux"
+        assert captured_urls[0].params["nologo"] == "true"
+
+        # 2. Chat image intent routes directly to Pollinations without LLM fallback
+        chat_res = await api.post(
+            "/api/chat/stream",
+            json={"content": "Create an image of misty mountain peaks"},
+            headers=headers,
+        )
+        assert chat_res.status_code == 200
+        assert "event: image_status" in chat_res.text
+        assert "pollinations-flux" in chat_res.text
+
+        # 3. Editing with free Pollinations provider returns explicit 400 error
+        edit_res = await api.post(
+            "/api/images/edit",
+            data={"prompt": "Add dramatic top rim light", "aspect_ratio": "1:1"},
+            files={"file": ("input.png", VALID_PNG_BYTES, "image/png")},
+            headers=headers,
+        )
+        assert edit_res.status_code == 400
+        assert edit_res.json()["error"]["code"] == "image_edit_unsupported"
+
+    await hc.aclose()

@@ -688,95 +688,128 @@ class ChatService:
                 # Disable Gemini's built-in GoogleSearch tool when Tavily handled web search
                 enable_web_search = False
 
-            async for event in self.llm.stream_completion(
-                provider=prepared["provider"],
-                model=prepared["model"],
-                messages=llm_messages,
-                temperature=prepared["temperature"],
-                max_tokens=prepared["max_tokens"],
-                stop_event=entry.stop_event,
-                enable_web_search=enable_web_search,
-                prior_used_search=prior_used_search,
-            ):
-                if event.type == "retry":
-                    yield _sse_event(
-                        "retry",
-                        {
-                            "attempt": event.attempt,
-                            "max_attempts": event.max_attempts,
-                            "retry_after": event.retry_after,
-                            "reason": event.reason,
-                        },
-                    )
-                elif event.type == "search_status":
-                    if event.search_status == "grounded":
-                        entry.web_search_meta = {
-                            "status": "grounded",
-                            "queries": list(event.search_queries),
-                            "sources": list(event.sources),
-                        }
-                    elif event.search_status in {"unavailable", "quota_exhausted"}:
-                        entry.web_search_meta = {
-                            "status": event.search_status,
-                            "queries": [],
-                            "sources": [],
-                            "error": event.search_error,
-                        }
-                    yield _sse_event(
-                        "search_status",
-                        {
-                            "message_id": message_id,
-                            "status": event.search_status,
-                            "message": event.text or event.search_error,
-                            "queries": list(event.search_queries),
-                            "sources": list(event.sources),
-                        },
-                    )
-                elif event.type == "delta":
-                    if entry.stop_event.is_set():
-                        continue
-                    entry.content += event.text
-                    yield _sse_event("delta", {"message_id": message_id, "text": event.text})
+            event_queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
 
-                    # Checkpoint partial text asynchronously without blocking SSE token delivery
-                    if len(entry.content) - last_flush_len >= 600 and (
-                        flush_task is None or flush_task.done()
+            async def _pump_llm_events() -> None:
+                try:
+                    async for ev in self.llm.stream_completion(
+                        provider=prepared["provider"],
+                        model=prepared["model"],
+                        messages=llm_messages,
+                        temperature=prepared["temperature"],
+                        max_tokens=prepared["max_tokens"],
+                        stop_event=entry.stop_event,
+                        enable_web_search=enable_web_search,
+                        prior_used_search=prior_used_search,
                     ):
-                        flush_task = asyncio.create_task(_flush_partial(entry.content))
-                        last_flush_len = len(entry.content)
+                        await event_queue.put(("event", ev))
+                except BaseException as exc:
+                    await event_queue.put(("exc", exc))
+                finally:
+                    await event_queue.put(("eof", None))
 
-                elif event.type == "done":
-                    await _cancel_pending_flush()
-                    final_status = "stopped" if (entry.stop_event.is_set() or event.finish_reason == "stopped") else "completed"
-                    entry.status = final_status
-                    entry.finalized = True
-                    updates: dict[str, Any] = {"content": entry.content, "status": final_status}
+            pump_task = asyncio.create_task(_pump_llm_events())
+            try:
+                while True:
+                    try:
+                        kind, payload = await asyncio.wait_for(event_queue.get(), timeout=12.0)
+                    except asyncio.TimeoutError:
+                        # Keep Render/proxy HTTP SSE connections alive during slow upstream thinking/retries.
+                        yield ": keep-alive\n\n"
+                        continue
 
-                    if tavily_meta is not None:
-                        entry.web_search_meta = tavily_meta
-                        updates["metadata"] = {"web_search": tavily_meta}
-                    elif event.search_status in {"grounded", "unavailable", "quota_exhausted", "direct"}:
-                        ws_payload: dict[str, Any] = {
-                            "status": event.search_status,
-                            "queries": list(event.search_queries),
-                            "sources": list(event.sources),
-                        }
-                        if event.search_error:
-                            ws_payload["error"] = event.search_error
-                        entry.web_search_meta = ws_payload
-                        updates["metadata"] = {"web_search": ws_payload}
-                    elif entry.web_search_meta is not None:
-                        updates["metadata"] = {"web_search": entry.web_search_meta}
+                    if kind == "eof":
+                        break
+                    if kind == "exc":
+                        raise payload
 
-                    saved = await self.db.update_message(user, message_id, updates)
-                    yield _sse_event(
-                        "done",
-                        {
-                            "message": saved,
-                            "status": final_status,
-                        },
-                    )
-                    return
+                    event = payload
+                    if event.type == "retry":
+                        yield _sse_event(
+                            "retry",
+                            {
+                                "attempt": event.attempt,
+                                "max_attempts": event.max_attempts,
+                                "retry_after": event.retry_after,
+                                "reason": event.reason,
+                            },
+                        )
+                    elif event.type == "search_status":
+                        if event.search_status == "grounded":
+                            entry.web_search_meta = {
+                                "status": "grounded",
+                                "queries": list(event.search_queries),
+                                "sources": list(event.sources),
+                            }
+                        elif event.search_status in {"unavailable", "quota_exhausted"}:
+                            entry.web_search_meta = {
+                                "status": event.search_status,
+                                "queries": [],
+                                "sources": [],
+                                "error": event.search_error,
+                            }
+                        yield _sse_event(
+                            "search_status",
+                            {
+                                "message_id": message_id,
+                                "status": event.search_status,
+                                "message": event.text or event.search_error,
+                                "queries": list(event.search_queries),
+                                "sources": list(event.sources),
+                            },
+                        )
+                    elif event.type == "delta":
+                        if entry.stop_event.is_set():
+                            continue
+                        entry.content += event.text
+                        yield _sse_event("delta", {"message_id": message_id, "text": event.text})
+
+                        # Checkpoint partial text asynchronously without blocking SSE token delivery
+                        if len(entry.content) - last_flush_len >= 600 and (
+                            flush_task is None or flush_task.done()
+                        ):
+                            flush_task = asyncio.create_task(_flush_partial(entry.content))
+                            last_flush_len = len(entry.content)
+
+                    elif event.type == "done":
+                        await _cancel_pending_flush()
+                        final_status = "stopped" if (entry.stop_event.is_set() or event.finish_reason == "stopped") else "completed"
+                        entry.status = final_status
+                        entry.finalized = True
+                        updates: dict[str, Any] = {"content": entry.content, "status": final_status}
+
+                        if tavily_meta is not None:
+                            entry.web_search_meta = tavily_meta
+                            updates["metadata"] = {"web_search": tavily_meta}
+                        elif event.search_status in {"grounded", "unavailable", "quota_exhausted", "direct"}:
+                            ws_payload: dict[str, Any] = {
+                                "status": event.search_status,
+                                "queries": list(event.search_queries),
+                                "sources": list(event.sources),
+                            }
+                            if event.search_error:
+                                ws_payload["error"] = event.search_error
+                            entry.web_search_meta = ws_payload
+                            updates["metadata"] = {"web_search": ws_payload}
+                        elif entry.web_search_meta is not None:
+                            updates["metadata"] = {"web_search": entry.web_search_meta}
+
+                        saved = await self.db.update_message(user, message_id, updates)
+                        yield _sse_event(
+                            "done",
+                            {
+                                "message": saved,
+                                "status": final_status,
+                            },
+                        )
+                        return
+            finally:
+                if not pump_task.done():
+                    pump_task.cancel()
+                    try:
+                        await pump_task
+                    except (asyncio.CancelledError, Exception):
+                        pass
 
         except AppError as exc:
             await _cancel_pending_flush()

@@ -8,8 +8,9 @@ import {
   MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus,
   SlidersHorizontal,
+  SquarePen,
+  X,
 } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { BrandMark } from './components/BrandMark';
@@ -31,6 +32,7 @@ import {
   fetchPublicConfig,
   fetchSettings,
   fetchVoiceCatalog,
+  formatNetworkError,
   generateImage,
   getConversationDetail,
   listConversations,
@@ -69,6 +71,17 @@ function resolveTtsLanguageCode(pref?: VoiceLanguagePreference | null): string |
   if (pref === 'english') return 'en';
   if (pref === 'tamil') return 'ta';
   return undefined;
+}
+
+function prepareSpeechTextBrowser(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, ' code block. ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/[*_#>~-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function buildVoiceCacheKey(
@@ -243,6 +256,7 @@ export function App() {
   const voiceMediaSourceRef = useRef<MediaSource | null>(null);
   const voiceRequestSeqRef = useRef(0);
   const voiceAudioCacheRef = useRef<Map<string, Blob>>(new Map());
+  const usingBrowserSpeechRef = useRef(false);
 
   // Settings voice preview playback state
   const [voicePreviewStatus, setVoicePreviewStatus] = useState<VoicePreviewStatus>('idle');
@@ -330,6 +344,19 @@ export function App() {
       URL.revokeObjectURL(voiceObjectUrlRef.current);
       voiceObjectUrlRef.current = null;
     }
+
+    if (
+      typeof window !== 'undefined' &&
+      'speechSynthesis' in window &&
+      (usingBrowserSpeechRef.current || window.speechSynthesis.speaking || window.speechSynthesis.paused)
+    ) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speechSynthesis cancel errors
+      }
+    }
+    usingBrowserSpeechRef.current = false;
 
     if (resetState) {
       setVoicePlayback({ messageId: null, status: 'idle', error: null });
@@ -487,7 +514,7 @@ export function App() {
         void handleExpiredSession();
         return;
       }
-      setSettingsError(err instanceof Error ? err.message : 'Failed to load settings.');
+      setSettingsError(formatNetworkError(err, 'Failed to load settings.'));
     } finally {
       setSettingsLoading(false);
     }
@@ -536,7 +563,7 @@ export function App() {
           void handleExpiredSession();
           return;
         }
-        setConvsError(err instanceof Error ? err.message : 'Failed to load chat history.');
+        setConvsError(formatNetworkError(err, 'Failed to load chat history.'));
       } finally {
         setConvsLoading(false);
       }
@@ -576,7 +603,7 @@ export function App() {
           setMessages(detail.messages);
         }
       } catch (err) {
-        setChatError(err instanceof Error ? err.message : 'Could not load conversation.');
+        setChatError(formatNetworkError(err, 'Could not load conversation.'));
       } finally {
         setChatLoading(false);
       }
@@ -676,6 +703,11 @@ export function App() {
     if (!next.trim()) {
       setPendingVoiceMeta(null);
     }
+  }, []);
+
+  const handleEditMessage = useCallback((content: string) => {
+    setDraft(content);
+    setPendingVoiceMeta(null);
   }, []);
 
   const handleTranscribeVoice = useCallback(
@@ -1079,10 +1111,7 @@ export function App() {
           return;
         }
         stopAndCleanupVoice(false);
-        const errorMessage =
-          err instanceof ApiError || err instanceof Error
-            ? err.message
-            : 'Failed to synthesize voice response.';
+        const errorMessage = formatNetworkError(err, 'Failed to synthesize voice response.');
         setVoicePlayback({
           messageId: message.id,
           status: 'error',
@@ -1109,6 +1138,17 @@ export function App() {
   );
 
   const handlePauseVoice = useCallback(() => {
+    if (usingBrowserSpeechRef.current && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.pause();
+        setVoicePlayback((prev) =>
+          prev.messageId ? { ...prev, status: 'paused', error: null } : prev
+        );
+      } catch {
+        // ignore pause failure
+      }
+      return;
+    }
     const audio = voiceAudioRef.current;
     if (!audio) return;
     audio.pause();
@@ -1118,6 +1158,21 @@ export function App() {
   }, []);
 
   const handleResumeVoice = useCallback(async () => {
+    if (usingBrowserSpeechRef.current && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.resume();
+        setVoicePlayback((prev) =>
+          prev.messageId ? { ...prev, status: 'playing', error: null } : prev
+        );
+      } catch (err) {
+        const errorMessage =
+          err instanceof Error ? err.message : 'Unable to resume voice playback.';
+        setVoicePlayback((prev) =>
+          prev.messageId ? { ...prev, status: 'error', error: errorMessage } : prev
+        );
+      }
+      return;
+    }
     const audio = voiceAudioRef.current;
     if (!audio) return;
     try {
@@ -1137,6 +1192,89 @@ export function App() {
   const handleStopVoice = useCallback(() => {
     stopAndCleanupVoice(true);
   }, [stopAndCleanupVoice]);
+
+  const handleFallbackBrowserVoice = useCallback(
+    (message: ChatMessage) => {
+      if (
+        typeof window === 'undefined' ||
+        !('speechSynthesis' in window) ||
+        typeof SpeechSynthesisUtterance === 'undefined'
+      ) {
+        setVoicePlayback({
+          messageId: message.id,
+          status: 'error',
+          error: 'Browser speech synthesis is not supported in this browser.',
+        });
+        return;
+      }
+
+      const spokenText = prepareSpeechTextBrowser(message.content);
+      if (!spokenText) {
+        setVoicePlayback({
+          messageId: message.id,
+          status: 'error',
+          error: 'No speakable text available for browser voice playback.',
+        });
+        return;
+      }
+
+      stopPreviewVoice(true);
+      stopAndCleanupVoice(false);
+      const requestSeq = voiceRequestSeqRef.current;
+      usingBrowserSpeechRef.current = true;
+      setVoicePlayback({ messageId: message.id, status: 'playing', error: null });
+
+      const utterance = new SpeechSynthesisUtterance(spokenText);
+      const rawSpeed = userSettings?.voice_speed;
+      if (typeof rawSpeed === 'number' && Number.isFinite(rawSpeed)) {
+        utterance.rate = Math.min(1.2, Math.max(0.7, rawSpeed));
+      }
+      utterance.lang = userSettings?.voice_language === 'tamil' ? 'ta-IN' : 'en-IN';
+      utterance.onstart = () => {
+        if (voiceRequestSeqRef.current !== requestSeq) return;
+        setVoicePlayback({ messageId: message.id, status: 'playing', error: null });
+      };
+      utterance.onpause = () => {
+        if (voiceRequestSeqRef.current !== requestSeq) return;
+        setVoicePlayback({ messageId: message.id, status: 'paused', error: null });
+      };
+      utterance.onresume = () => {
+        if (voiceRequestSeqRef.current !== requestSeq) return;
+        setVoicePlayback({ messageId: message.id, status: 'playing', error: null });
+      };
+      utterance.onend = () => {
+        if (voiceRequestSeqRef.current !== requestSeq) return;
+        usingBrowserSpeechRef.current = false;
+        setVoicePlayback({ messageId: null, status: 'idle', error: null });
+      };
+      utterance.onerror = (ev) => {
+        if (voiceRequestSeqRef.current !== requestSeq) return;
+        usingBrowserSpeechRef.current = false;
+        const errCode = (ev as { error?: string } | undefined)?.error;
+        if (errCode === 'canceled' || errCode === 'interrupted') {
+          setVoicePlayback({ messageId: null, status: 'idle', error: null });
+          return;
+        }
+        setVoicePlayback({
+          messageId: message.id,
+          status: 'error',
+          error: 'Browser voice playback failed on this device.',
+        });
+      };
+
+      try {
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        usingBrowserSpeechRef.current = false;
+        setVoicePlayback({
+          messageId: message.id,
+          status: 'error',
+          error: 'Browser voice playback is unavailable.',
+        });
+      }
+    },
+    [stopPreviewVoice, stopAndCleanupVoice, userSettings?.voice_language, userSettings?.voice_speed]
+  );
 
   const runStreamRef = useRef<
     ((options: { content?: string; regenerate?: boolean; targetMessageId?: string }) => Promise<void>) | null
@@ -1178,7 +1316,7 @@ export function App() {
         void handleExpiredSession();
         return;
       }
-      setBannerError(err instanceof Error ? err.message : 'Failed to download image.');
+      setBannerError(formatNetworkError(err, 'Failed to download image.'));
     }
   };
   handleDownloadChatImageRef.current = handleDownloadChatImage;
@@ -1578,10 +1716,7 @@ export function App() {
           )
         );
       } else {
-        const msgText =
-          err instanceof ApiError || err instanceof Error
-            ? err.message
-            : 'Failed to send message.';
+        const msgText = formatNetworkError(err, 'Failed to send message.');
         setBannerError(msgText);
         setMessages((prev) =>
           prev.map((m) =>
@@ -1625,15 +1760,11 @@ export function App() {
 
   if (authLoading) {
     return (
-      <div className="relative min-h-screen flex items-center justify-center overflow-hidden bg-[var(--z-bg)] text-[var(--z-text-secondary)]">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(9,9,9,0.03),transparent_58%)] dark:bg-[radial-gradient(ellipse_at_top,rgba(200,200,200,0.06),transparent_58%)]"
-        />
-        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-55 dark:opacity-70" />
-        <div className="relative flex flex-col items-center gap-3.5 text-sm font-medium z-fade-up">
+      <div className="relative min-h-dvh flex items-center justify-center overflow-hidden px-[max(1rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] z-obsidian-backdrop text-[var(--z-text-secondary)]">
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-55 dark:opacity-75" />
+        <div className="relative flex flex-col items-center gap-3.5 text-sm font-medium z-fade-up motion-reduce:animate-none">
           <BrandMark size="lg" glow />
-          <div className="z-glass-panel inline-flex items-center gap-2 px-4 py-2 rounded-full">
+          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
             <Loader2 className="w-4 h-4 animate-spin text-[var(--z-accent)]" />
             <span className="text-[var(--z-text-primary)]">Initializing Z Workspace...</span>
           </div>
@@ -1668,19 +1799,18 @@ export function App() {
       : [];
 
   return (
-    <div className="relative flex h-screen overflow-hidden bg-[var(--z-bg)] text-[var(--z-text-primary)]">
-      {/* Subtle monochrome silver top ambient lighting */}
+    <div className="relative flex h-dvh overflow-hidden z-obsidian-backdrop text-[var(--z-text-primary)]">
+      {/* Layered monochrome silver ambient lighting for glass refraction */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_at_top,rgba(9,9,9,0.03),transparent_58%)] dark:bg-[radial-gradient(ellipse_at_top,rgba(200,200,200,0.06),transparent_58%)]"
+        className="pointer-events-none fixed inset-0 [background-image:radial-gradient(620px_circle_at_10%_15%,rgba(9,9,9,0.04),transparent_60%),radial-gradient(860px_480px_at_58%_0%,rgba(255,255,255,0.55),transparent_62%),radial-gradient(700px_420px_at_55%_100%,rgba(9,9,9,0.035),transparent_62%)] dark:[background-image:radial-gradient(620px_circle_at_10%_15%,rgba(255,255,255,0.07),transparent_60%),radial-gradient(860px_480px_at_58%_0%,rgba(220,220,220,0.075),transparent_62%),radial-gradient(700px_420px_at_55%_100%,rgba(255,255,255,0.05),transparent_62%)]"
       />
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-50 dark:opacity-70" />
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-55 dark:opacity-75" />
 
       <Sidebar
         isOpen={mobileSidebarOpen}
         desktopOpen={desktopSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
-        onCollapseDesktop={() => setDesktopSidebarOpen(false)}
         conversations={conversations}
         activeConversationId={activeConversationId}
         loading={convsLoading}
@@ -1707,124 +1837,153 @@ export function App() {
         onSelectWorkspaceMode={setWorkspaceMode}
       />
 
-      <div className="relative flex-1 flex flex-col min-w-0 h-full">
-        {/* Top Translucent Glass Header */}
-        <header className="h-14 shrink-0 px-4 sm:px-6 border-b border-[var(--z-border)] flex items-center justify-between gap-3 bg-[var(--z-surface)] backdrop-blur-[24px] z-10">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileSidebarOpen(true)}
-              aria-label="Open sidebar"
-              className="lg:hidden p-2 rounded-xl text-[var(--z-text-muted)] hover:text-[var(--z-accent)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setDesktopSidebarOpen((prev) => !prev)}
-              aria-label={desktopSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-              title={desktopSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-              className="hidden lg:inline-flex p-2 rounded-xl text-[var(--z-text-muted)] hover:text-[var(--z-accent)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
-            >
-              {desktopSidebarOpen ? (
-                <PanelLeftClose className="w-4 h-4" />
-              ) : (
-                <PanelLeftOpen className="w-4 h-4" />
-              )}
-            </button>
-
-            {!desktopSidebarOpen && <BrandMark size="xs" className="hidden lg:inline-flex" />}
-
-            <div className="flex items-center gap-2 min-w-0">
-              <span
-                aria-hidden="true"
-                className={`w-2 h-2 rounded-full shrink-0 transition-all ${
-                  isStreaming
-                    ? 'bg-[var(--z-highlight)] animate-pulse shadow-[0_0_8px_var(--z-highlight)]'
-                    : 'bg-[var(--z-accent)]/60'
-                }`}
-              />
-              <h1 className="text-sm font-semibold tracking-tight truncate text-[var(--z-text-primary)]">
-                {workspaceMode === 'images' ? 'Image Studio' : activeConversation?.title || 'New Chat'}
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            {imageGenerationEnabled && (
-              <div
-                role="tablist"
-                aria-label="Workspace mode"
-                className="inline-flex p-0.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)]"
-              >
+      <div className="relative flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        {/* Overlaid Compact Frosted Glass Header */}
+        <div className="pointer-events-none absolute top-0 inset-x-0 z-30 flex flex-col">
+          <header className="pointer-events-auto z-glass-header pt-[env(safe-area-inset-top)]">
+            <div className="h-[52px] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={workspaceMode === 'chat'}
-                  onClick={() => setWorkspaceMode('chat')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
-                    workspaceMode === 'chat'
-                      ? 'bg-[var(--z-accent)] text-[var(--z-accent-contrast)] font-semibold shadow-xs'
-                      : 'text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)]'
-                  }`}
+                  onClick={() => setMobileSidebarOpen(true)}
+                  aria-label="Open sidebar"
+                  className="lg:hidden shrink-0 p-2 rounded-xl border border-transparent hover:border-[var(--glass-border,var(--z-border))] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
-                  <MessageSquare className="w-3.5 h-3.5" />
-                  <span>Chat</span>
+                  <Menu className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
-                  role="tab"
-                  aria-selected={workspaceMode === 'images'}
-                  onClick={() => setWorkspaceMode('images')}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
-                    workspaceMode === 'images'
-                      ? 'bg-[var(--z-accent)] text-[var(--z-accent-contrast)] font-semibold shadow-xs'
-                      : 'text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)]'
-                  }`}
+                  onClick={() => setDesktopSidebarOpen((prev) => !prev)}
+                  aria-label={desktopSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+                  title={desktopSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
+                  className="hidden lg:inline-flex shrink-0 p-2 rounded-xl border border-transparent hover:border-[var(--glass-border,var(--z-border))] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
-                  <ImageIcon className="w-3.5 h-3.5" />
-                  <span>Images</span>
+                  {desktopSidebarOpen ? (
+                    <PanelLeftClose className="w-4 h-4" />
+                  ) : (
+                    <PanelLeftOpen className="w-4 h-4" />
+                  )}
+                </button>
+
+                {!desktopSidebarOpen && (
+                  <BrandMark size="xs" className="hidden lg:inline-flex shrink-0" />
+                )}
+
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 transition-all motion-reduce:transition-none ${
+                      isStreaming
+                        ? 'bg-[var(--z-highlight)] animate-pulse motion-reduce:animate-none shadow-[0_0_8px_var(--z-highlight)]'
+                        : 'bg-[var(--accent-silver,var(--z-accent))]/60'
+                    }`}
+                  />
+                  <h1 className="text-[13px] sm:text-sm font-semibold tracking-tight truncate text-[var(--z-text-primary)]">
+                    {workspaceMode === 'images' ? 'Image Studio' : activeConversation?.title || 'New Chat'}
+                  </h1>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {imageGenerationEnabled && (
+                  <div
+                    role="tablist"
+                    aria-label="Workspace mode"
+                    className="inline-flex p-0.5 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-input-bg))] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={workspaceMode === 'chat'}
+                      aria-label="Chat"
+                      onClick={() => setWorkspaceMode('chat')}
+                      className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
+                        workspaceMode === 'chat'
+                          ? 'bg-white/85 dark:bg-[var(--glass-bg-hover,var(--z-surface-hover))] text-[var(--z-text-primary)] border border-[var(--glass-highlight,var(--z-border-strong))] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
+                          : 'border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg,var(--z-surface-hover))]'
+                      }`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span className="hidden min-[390px]:inline">Chat</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={workspaceMode === 'images'}
+                      aria-label="Images"
+                      onClick={() => setWorkspaceMode('images')}
+                      className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
+                        workspaceMode === 'images'
+                          ? 'bg-white/85 dark:bg-[var(--glass-bg-hover,var(--z-surface-hover))] text-[var(--z-text-primary)] border border-[var(--glass-highlight,var(--z-border-strong))] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
+                          : 'border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg,var(--z-surface-hover))]'
+                      }`}
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span className="hidden min-[390px]:inline">Images</span>
+                    </button>
+                  </div>
+                )}
+                {!desktopSidebarOpen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorkspaceMode('chat');
+                      handleNewChat();
+                    }}
+                    aria-label="Start new chat"
+                    title="New Chat"
+                    className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  >
+                    <SquarePen className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                    <span>New Chat</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWorkspaceMode('chat');
+                    handleNewChat();
+                  }}
+                  aria-label="New chat"
+                  title="New Chat"
+                  className="lg:hidden inline-flex items-center justify-center p-2 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <SquarePen className="w-4 h-4 text-[var(--z-accent)]" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  aria-label="Model and system settings"
+                  title="Model and system settings"
+                  className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-full border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--z-accent)] shrink-0" />
+                  <span className="hidden sm:inline max-w-[140px] truncate">{activeModelLabel}</span>
                 </button>
               </div>
-            )}
-            {!desktopSidebarOpen && (
+            </div>
+          </header>
+
+          {bannerError && (
+            <div
+              role="alert"
+              className="pointer-events-auto z-glass-header px-4 py-2 bg-[var(--z-header-bg)] backdrop-blur-[24px] border-b border-[var(--glass-highlight,var(--z-border-strong))] text-xs text-[var(--z-text-primary)] flex items-center justify-center gap-2"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-highlight)]" />
+              <span className="truncate">{bannerError}</span>
               <button
                 type="button"
-                onClick={() => {
-                  setWorkspaceMode('chat');
-                  handleNewChat();
-                }}
-                aria-label="Start new chat"
-                title="New Chat"
-                className="z-glass-panel hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--z-text-primary)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                onClick={() => setBannerError(null)}
+                aria-label="Dismiss error banner"
+                className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--glass-bg-hover)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
-                <Plus className="w-3.5 h-3.5 text-[var(--z-accent)]" />
-                <span>New Chat</span>
+                <X className="w-3.5 h-3.5" />
               </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              title="Model and system settings"
-              className="z-glass-panel inline-flex items-center gap-2 px-3 py-1.5 rounded-xl hover:border-[var(--z-border-strong)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--z-text-primary)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--z-accent)]" />
-              <span className="max-w-[140px] truncate">{activeModelLabel}</span>
-            </button>
-          </div>
-        </header>
+            </div>
+          )}
+        </div>
 
-        {bannerError && (
-          <div
-            role="alert"
-            className="px-4 py-2.5 bg-[var(--z-surface-elevated)] backdrop-blur-[24px] border-b border-[var(--z-border-strong)] text-xs text-[var(--z-text-primary)] flex items-center justify-center gap-2 z-10"
-          >
-            <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-highlight)]" />
-            <span>{bannerError}</span>
-          </div>
-        )}
-
-        <main className="relative flex-1 flex flex-col min-h-0">
+        <main className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
           {workspaceMode === 'images' && imageGenerationEnabled && token ? (
             <Suspense
               fallback={
@@ -1857,6 +2016,7 @@ export function App() {
                 }}
                 onSelectPrompt={handleSelectStarterPrompt}
                 onRegenerate={handleRegenerateMessage}
+                onEditMessage={handleEditMessage}
                 onEditImage={handleEditChatImage}
                 onDownloadImage={handleDownloadMessageImage}
                 voiceEnabled={features.voice && (userSettings?.voice_enabled ?? true)}
@@ -1865,6 +2025,7 @@ export function App() {
                 onPauseVoice={handlePauseVoice}
                 onResumeVoice={handleResumeMessageVoice}
                 onStopVoice={handleStopVoice}
+                onFallbackBrowserVoice={handleFallbackBrowserVoice}
               />
 
               <Composer
