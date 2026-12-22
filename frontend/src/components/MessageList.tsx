@@ -1155,13 +1155,13 @@ export function MessageList({
           <div className="relative my-auto max-w-2xl w-full mx-auto text-center space-y-8 sm:space-y-9 z-fade-up">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 -translate-y-1/4 w-[320px] sm:w-[480px] h-[220px] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.9)_0%,rgba(174,182,195,0.22)_48%,transparent_74%)] dark:bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.1)_0%,rgba(200,200,200,0.035)_45%,transparent_72%)] blur-2xl"
+              className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 -translate-y-1/4 w-[320px] sm:w-[480px] h-[220px] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.56)_0%,rgba(160,170,188,0.18)_48%,transparent_74%)] dark:bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.1)_0%,rgba(200,200,200,0.035)_45%,transparent_72%)] blur-2xl"
             />
-            <div className="space-y-4">
+            <div className="relative space-y-4">
               <div className="relative inline-flex flex-col items-center gap-4">
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.9)_0%,rgba(174,182,195,0.22)_52%,transparent_74%)] dark:bg-[radial-gradient(circle,rgba(255,255,255,0.16)_0%,rgba(200,200,200,0.05)_45%,transparent_72%)] blur-xl"
+                  className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.68)_0%,rgba(160,170,188,0.20)_52%,transparent_74%)] dark:bg-[radial-gradient(circle,rgba(255,255,255,0.16)_0%,rgba(200,200,200,0.05)_45%,transparent_72%)] blur-xl"
                 />
                 <BrandMark size="xl" glow />
               </div>
@@ -1185,7 +1185,7 @@ export function MessageList({
                     className="group relative z-glass-card p-4 sm:p-5 rounded-2xl hover:-translate-y-0.5 transition-all duration-200 motion-reduce:transition-none motion-reduce:hover:translate-y-0 text-left space-y-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
                     <div className="flex items-center justify-between">
-                      <div className="w-9 h-9 rounded-xl bg-[var(--z-code-header)] dark:bg-[var(--glass-bg-hover)] border border-[var(--z-border)] group-hover:border-[var(--z-border-strong)] flex items-center justify-center text-[var(--z-accent)] transition-colors duration-150">
+                      <div className="w-9 h-9 rounded-xl bg-[rgba(255,255,255,0.52)] dark:bg-[var(--glass-bg-hover)] border border-[rgba(255,255,255,0.82)] dark:border-[var(--z-border)] shadow-[inset_0_1px_0_#FFFFFF,0_2px_6px_-2px_rgba(32,35,43,0.08)] dark:shadow-none group-hover:border-[var(--z-border-strong)] flex items-center justify-center text-[var(--z-accent)] transition-colors duration-150">
                         <Icon className="w-4 h-4" />
                       </div>
                       <ArrowUpRight className="w-4 h-4 text-[var(--z-text-muted)] group-hover:text-[var(--text-primary)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all duration-150 motion-reduce:transition-none" />

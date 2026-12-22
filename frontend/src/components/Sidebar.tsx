@@ -261,7 +261,7 @@ export function Sidebar({
               onNewChat();
               onCloseMobile();
             }}
-            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg-strong,var(--z-surface))] dark:bg-[var(--glass-bg,var(--z-surface))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] hover:border-[var(--accent-silver,var(--z-border-strong))] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] active:scale-[0.99] text-[13px] font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[rgba(255,255,255,0.84)] dark:border-[var(--glass-border,var(--z-border))] bg-[rgba(255,255,255,0.46)] dark:bg-[var(--glass-bg,var(--z-surface))] hover:bg-[rgba(255,255,255,0.62)] dark:hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] hover:border-[#FFFFFF] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] shadow-[inset_0_1px_0_#FFFFFF,0_2px_8px_-3px_rgba(32,35,43,0.08)] dark:shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] active:scale-[0.99] text-[13px] font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             <span className="inline-flex items-center gap-2.5">
               <SquarePen className="w-4 h-4 text-[var(--z-accent)]" />
@@ -307,7 +307,7 @@ export function Sidebar({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search conversations..."
             aria-label="Search conversations"
-            className="w-full pl-8.5 pr-7 py-1.5 rounded-xl border border-[var(--z-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg,var(--z-input-bg))] text-[13px] text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:bg-[var(--glass-bg-strong,var(--z-input-bg))] dark:focus:bg-[var(--glass-bg-hover,var(--z-input-bg))] focus:border-[var(--z-border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] transition-colors motion-reduce:transition-none [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
+            className="w-full pl-8.5 pr-7 py-1.5 rounded-xl border border-[rgba(255,255,255,0.78)] dark:border-[var(--z-border)] bg-[rgba(255,255,255,0.40)] dark:bg-[var(--glass-bg,var(--z-input-bg))] text-[13px] text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] shadow-[inset_0_1px_2px_rgba(32,35,43,0.05),inset_0_-1px_0_rgba(255,255,255,0.7)] dark:shadow-none focus:outline-none focus:bg-[rgba(255,255,255,0.62)] dark:focus:bg-[var(--glass-bg-hover,var(--z-input-bg))] focus:border-[#FFFFFF] dark:focus:border-[var(--z-border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] transition-colors motion-reduce:transition-none [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
           />
           {searchQuery && (
             <button
@@ -511,7 +511,7 @@ export function Sidebar({
           isMobileDrawer ? 'pb-[max(0.625rem,env(safe-area-inset-bottom))]' : ''
         }`}
       >
-        <div className="rounded-2xl bg-[var(--glass-bg-strong,var(--z-surface))] dark:bg-[var(--glass-bg,var(--z-surface))] border border-[var(--z-border)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] p-2.5 space-y-2.5">
+        <div className="rounded-2xl bg-[rgba(255,255,255,0.42)] dark:bg-[var(--glass-bg,var(--z-surface))] border border-[rgba(255,255,255,0.82)] dark:border-[var(--z-border)] shadow-[inset_0_1px_0_#FFFFFF,0_4px_14px_-6px_rgba(32,35,43,0.10)] dark:shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] p-2.5 space-y-2.5">
           <div className="px-0.5 flex items-center gap-2.5">
             {avatarUrl && !avatarLoadError ? (
               <img
@@ -546,7 +546,7 @@ export function Sidebar({
                 onOpenSettings();
                 onCloseMobile();
               }}
-              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg,var(--z-input-bg))] hover:border-[var(--accent-silver,var(--z-border-strong))] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl border border-[rgba(255,255,255,0.84)] dark:border-[var(--glass-border,var(--z-border))] bg-[rgba(255,255,255,0.46)] dark:bg-[var(--glass-bg,var(--z-input-bg))] hover:border-[#FFFFFF] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[rgba(255,255,255,0.64)] dark:hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_#FFFFFF] dark:shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               <Settings className="w-3.5 h-3.5 text-[var(--z-accent)]" />
               <span>Settings</span>

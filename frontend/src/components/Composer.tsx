@@ -11,11 +11,10 @@ import {
 import {
   AlertCircle,
   ArrowUp,
-  Globe,
-  ImagePlus,
   Loader2,
   Mic,
   Paperclip,
+  Plus,
   Square,
   X,
 } from 'lucide-react';
@@ -154,8 +153,6 @@ export function Composer({
   isStreaming,
   disabled = false,
   features,
-  webSearchEnabled = true,
-  onToggleWebSearch,
   onAttachFile,
   imageGenerationEnabled = false,
   onUploadImage,
@@ -1061,37 +1058,11 @@ export function Composer({
                     onClick={() => imageInputRef.current?.click()}
                     aria-label="Upload image to edit"
                     title="Upload PNG, JPG, or WebP image to edit"
-                    className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] transition-all duration-150 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] transition-all duration-150 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
-                    <ImagePlus className="w-3.5 h-3.5 text-[var(--z-accent)]" />
-                    <span className="hidden sm:inline">Upload image</span>
+                    <Plus className="w-4 h-4 text-[var(--z-accent)]" />
                   </button>
                 </>
-              )}
-
-              {features.web_search && onToggleWebSearch && (
-                <button
-                  type="button"
-                  disabled={isStreaming || disabled}
-                  onClick={onToggleWebSearch}
-                  aria-pressed={webSearchEnabled}
-                  aria-label={webSearchEnabled ? 'Disable web search' : 'Enable web search'}
-                  className={`inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-xs font-medium transition-all duration-150 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
-                    webSearchEnabled
-                      ? 'bg-[var(--z-accent-soft)] text-[var(--text-primary)] border border-[var(--z-border-strong)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]'
-                      : 'text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--z-surface-hover)] hover:border-[var(--z-border)] border border-transparent'
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`w-1.5 h-1.5 rounded-full ${
-                      webSearchEnabled ? 'bg-[var(--z-accent)]' : 'bg-[var(--z-text-muted)] opacity-50'
-                    }`}
-                  />
-                  <Globe className={`w-3.5 h-3.5 ${webSearchEnabled ? 'text-[var(--z-accent)]' : ''}`} />
-                  <span className="hidden sm:inline">{webSearchEnabled ? 'Web Search: Auto' : 'Web Search: Off'}</span>
-                  <span className="sm:hidden">{webSearchEnabled ? 'Search' : 'Off'}</span>
-                </button>
               )}
 
               {models && models.length > 0 && onSelectModel && (

@@ -191,9 +191,9 @@ describe('MessageList Web Search UI', () => {
   });
 });
 
-describe('Composer Web Search Toggle', () => {
-  it('renders and toggles Web Search when feature flag is enabled', () => {
-    const onToggle = vi.fn();
+describe('Composer minimal toolbar', () => {
+  it('omits Web Search toggle and renders icon-only + button for image upload', () => {
+    const onUploadImage = vi.fn();
     render(
       <Composer
         value=""
@@ -203,13 +203,16 @@ describe('Composer Web Search Toggle', () => {
         isStreaming={false}
         features={SEARCH_ENABLED_FLAGS}
         webSearchEnabled={true}
-        onToggleWebSearch={onToggle}
+        onToggleWebSearch={vi.fn()}
+        imageGenerationEnabled={true}
+        onUploadImage={onUploadImage}
       />
     );
 
-    const toggleBtn = screen.getByRole('button', { name: /disable web search/i });
-    expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(toggleBtn);
-    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: /disable web search|enable web search/i })).toBeNull();
+    expect(screen.queryByText('Upload image')).toBeNull();
+
+    const uploadBtn = screen.getByRole('button', { name: /upload image to edit/i });
+    expect(uploadBtn).toBeInTheDocument();
   });
 });

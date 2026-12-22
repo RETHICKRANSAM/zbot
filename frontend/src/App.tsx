@@ -2118,7 +2118,8 @@ export function App() {
   if (authLoading) {
     return (
       <div className="relative min-h-dvh flex items-center justify-center overflow-hidden px-[max(1rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] z-obsidian-backdrop text-[var(--z-text-secondary)]">
-        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-55 dark:opacity-75" />
+        <div aria-hidden="true" className="z-light-glass-orbs" />
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-65 dark:opacity-75" />
         <div className="relative flex flex-col items-center gap-3.5 text-sm font-medium z-fade-up motion-reduce:animate-none">
           <BrandMark size="lg" glow />
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--glass-bg-strong,var(--glass-bg))] dark:bg-[var(--glass-bg)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow-card)]">
@@ -2157,7 +2158,8 @@ export function App() {
 
   return (
     <div className="relative flex h-dvh overflow-hidden z-obsidian-backdrop text-[var(--z-text-primary)]">
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-55 dark:opacity-75" />
+      <div aria-hidden="true" className="z-light-glass-orbs" />
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-65 dark:opacity-75" />
 
       <Sidebar
         isOpen={mobileSidebarOpen}

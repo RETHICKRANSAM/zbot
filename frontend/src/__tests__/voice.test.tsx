@@ -1681,7 +1681,7 @@ describe('App Voice Integration, Playback Orchestration & Responsive Controls', 
     // Existing chat & Composer controls remain intact alongside Voice controls
     expect(screen.getByRole('button', { name: /start voice recording/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /attach document/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /disable web search/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /disable web search|enable web search/i })).toBeNull();
     expect(screen.getByLabelText('Select AI model')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /send message/i })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: /copy response/i })).toHaveLength(2);

@@ -292,8 +292,9 @@ export function AuthScreen({ isDark, onToggleTheme, sessionNotice }: AuthScreenP
   const anyBusy = loading || oauthLoading;
 
   return (
-    <div className="relative min-h-dvh flex flex-col justify-center items-center pt-[max(2.5rem,calc(env(safe-area-inset-top)+1.5rem))] pb-[max(2.5rem,calc(env(safe-area-inset-bottom)+1.5rem))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] z-obsidian-backdrop text-[var(--z-text-primary)] overflow-x-hidden overflow-y-auto">
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-55 dark:opacity-75" />
+      <div className="relative min-h-dvh flex flex-col justify-center items-center pt-[max(2.5rem,calc(env(safe-area-inset-top)+1.5rem))] pb-[max(2.5rem,calc(env(safe-area-inset-bottom)+1.5rem))] pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] z-obsidian-backdrop text-[var(--z-text-primary)] overflow-x-hidden overflow-y-auto">
+        <div aria-hidden="true" className="z-light-glass-orbs" />
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-65 dark:opacity-75" />
       <div className="fixed top-[max(1rem,env(safe-area-inset-top))] right-[max(1rem,env(safe-area-inset-right))] z-10">
         <button
           type="button"

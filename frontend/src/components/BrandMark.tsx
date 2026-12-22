@@ -42,10 +42,10 @@ export function BrandMark({ size = 'sm', glow = false, className = '' }: BrandMa
       <div
         aria-hidden="true"
         className={`relative inline-flex items-center justify-center overflow-hidden ${
-          useBackdropBlur ? 'backdrop-blur-[18px]' : ''
-        } bg-[var(--glass-bg-strong,rgba(255,255,255,0.82))] dark:bg-[rgba(255,255,255,0.06)] border border-[var(--z-border-strong,rgba(174,182,195,0.52))] dark:border-[var(--glass-border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.96),0_8px_20px_-8px_rgba(32,35,43,0.14)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_-8px_rgba(0,0,0,0.75)] ${SIZE_CLASSES[size]}`}
+          useBackdropBlur ? 'backdrop-blur-[20px] saturate-[180%]' : ''
+        } bg-[rgba(255,255,255,0.46)] dark:bg-[rgba(255,255,255,0.06)] border border-[rgba(255,255,255,0.88)] dark:border-[var(--glass-border)] shadow-[inset_0_1.5px_1px_#FFFFFF,inset_1px_0_0_rgba(255,255,255,0.75),0_0_0_1px_rgba(140,150,168,0.22),0_12px_28px_-10px_rgba(32,35,43,0.18)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_-8px_rgba(0,0,0,0.75)] ${SIZE_CLASSES[size]}`}
       >
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_16%,rgba(255,255,255,0.72),transparent_62%)] dark:bg-[radial-gradient(circle_at_30%_16%,rgba(255,255,255,0.16),transparent_62%)] pointer-events-none" />
+        <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.68)_0%,rgba(255,255,255,0.12)_48%,rgba(255,255,255,0.34)_100%)] dark:bg-[radial-gradient(circle_at_30%_16%,rgba(255,255,255,0.16),transparent_62%)] pointer-events-none" />
         <svg
           viewBox="0 0 24 24"
           fill="none"
