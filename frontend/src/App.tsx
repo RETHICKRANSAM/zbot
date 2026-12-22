@@ -566,8 +566,8 @@ export function App() {
       setUserSettings(data);
       setWebSearchEnabled(data.web_search_enabled ?? true);
       if (
-        data.theme &&
-        (data.theme === 'light' || data.theme === 'dark' || hasSavedThemePreference())
+        !hasSavedThemePreference() &&
+        (data.theme === 'light' || data.theme === 'dark' || data.theme === 'system')
       ) {
         setTheme(data.theme);
       }
@@ -2121,8 +2121,8 @@ export function App() {
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-55 dark:opacity-75" />
         <div className="relative flex flex-col items-center gap-3.5 text-sm font-medium z-fade-up motion-reduce:animate-none">
           <BrandMark size="lg" glow />
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[var(--glass-border)] bg-[var(--glass-bg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
-            <Loader2 className="w-4 h-4 animate-spin text-[var(--z-accent)]" />
+          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--glass-bg-strong,var(--glass-bg))] dark:bg-[var(--glass-bg)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow-card)]">
+            <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
             <span className="text-[var(--z-text-primary)]">Initializing Z Workspace...</span>
           </div>
         </div>
@@ -2157,11 +2157,6 @@ export function App() {
 
   return (
     <div className="relative flex h-dvh overflow-hidden z-obsidian-backdrop text-[var(--z-text-primary)]">
-      {/* Layered monochrome silver ambient lighting for glass refraction */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 [background-image:radial-gradient(620px_circle_at_10%_15%,rgba(9,9,9,0.04),transparent_60%),radial-gradient(860px_480px_at_58%_0%,rgba(255,255,255,0.55),transparent_62%),radial-gradient(700px_420px_at_55%_100%,rgba(9,9,9,0.035),transparent_62%)] dark:[background-image:radial-gradient(620px_circle_at_10%_15%,rgba(255,255,255,0.07),transparent_60%),radial-gradient(860px_480px_at_58%_0%,rgba(220,220,220,0.075),transparent_62%),radial-gradient(700px_420px_at_55%_100%,rgba(255,255,255,0.05),transparent_62%)]"
-      />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-55 dark:opacity-75" />
 
       <Sidebar
@@ -2204,7 +2199,7 @@ export function App() {
                   type="button"
                   onClick={() => setMobileSidebarOpen(true)}
                   aria-label="Open sidebar"
-                  className="lg:hidden shrink-0 p-2 rounded-xl border border-transparent hover:border-[var(--glass-border,var(--z-border))] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="lg:hidden shrink-0 p-2 rounded-xl border border-transparent hover:border-[var(--z-border-strong)] dark:hover:border-[var(--glass-border,var(--z-border))] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <Menu className="w-4 h-4" />
                 </button>
@@ -2213,7 +2208,7 @@ export function App() {
                   onClick={() => setDesktopSidebarOpen((prev) => !prev)}
                   aria-label={desktopSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
                   title={desktopSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-                  className="hidden lg:inline-flex shrink-0 p-2 rounded-xl border border-transparent hover:border-[var(--glass-border,var(--z-border))] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="hidden lg:inline-flex shrink-0 p-2 rounded-xl border border-transparent hover:border-[var(--z-border-strong)] dark:hover:border-[var(--glass-border,var(--z-border))] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   {desktopSidebarOpen ? (
                     <PanelLeftClose className="w-4 h-4" />
@@ -2246,7 +2241,7 @@ export function App() {
                   <div
                     role="tablist"
                     aria-label="Workspace mode"
-                    className="inline-flex p-0.5 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-input-bg))] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+                    className="inline-flex p-0.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-input-bg))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]"
                   >
                     <button
                       type="button"
@@ -2256,8 +2251,8 @@ export function App() {
                       onClick={() => setWorkspaceMode('chat')}
                       className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
                         workspaceMode === 'chat'
-                          ? 'bg-white/85 dark:bg-[var(--glass-bg-hover,var(--z-surface-hover))] text-[var(--z-text-primary)] border border-[var(--glass-highlight,var(--z-border-strong))] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
-                          : 'border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg,var(--z-surface-hover))]'
+                          ? 'bg-[var(--glass-bg-strong,var(--z-surface-elevated))] dark:bg-[var(--glass-bg-hover,var(--z-surface-hover))] text-[var(--z-text-primary)] border border-[var(--glass-border,var(--z-border-strong))] dark:border-[var(--glass-highlight,var(--z-border-strong))] font-semibold shadow-[inset_0_1px_0_var(--z-glass-specular-soft),0_1px_3px_rgba(32,35,43,0.08)] dark:shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]'
+                          : 'border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] dark:hover:bg-[var(--glass-bg,var(--z-surface-hover))]'
                       }`}
                     >
                       <MessageSquare className="w-3.5 h-3.5" />
@@ -2271,8 +2266,8 @@ export function App() {
                       onClick={() => setWorkspaceMode('images')}
                       className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
                         workspaceMode === 'images'
-                          ? 'bg-white/85 dark:bg-[var(--glass-bg-hover,var(--z-surface-hover))] text-[var(--z-text-primary)] border border-[var(--glass-highlight,var(--z-border-strong))] font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
-                          : 'border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg,var(--z-surface-hover))]'
+                          ? 'bg-[var(--glass-bg-strong,var(--z-surface-elevated))] dark:bg-[var(--glass-bg-hover,var(--z-surface-hover))] text-[var(--z-text-primary)] border border-[var(--glass-border,var(--z-border-strong))] dark:border-[var(--glass-highlight,var(--z-border-strong))] font-semibold shadow-[inset_0_1px_0_var(--z-glass-specular-soft),0_1px_3px_rgba(32,35,43,0.08)] dark:shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]'
+                          : 'border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] dark:hover:bg-[var(--glass-bg,var(--z-surface-hover))]'
                       }`}
                     >
                       <ImageIcon className="w-3.5 h-3.5" />
@@ -2289,7 +2284,7 @@ export function App() {
                     }}
                     aria-label="Start new chat"
                     title="New Chat"
-                    className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg-strong,var(--z-surface))] dark:bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--accent-silver,var(--z-border-strong))] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
                     <SquarePen className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                     <span>New Chat</span>
@@ -2303,7 +2298,7 @@ export function App() {
                   }}
                   aria-label="New chat"
                   title="New Chat"
-                  className="lg:hidden inline-flex items-center justify-center p-2 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="lg:hidden inline-flex items-center justify-center p-2 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg-strong,var(--z-surface))] dark:bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--accent-silver,var(--z-border-strong))] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <SquarePen className="w-4 h-4 text-[var(--z-accent)]" />
                 </button>
@@ -2312,7 +2307,7 @@ export function App() {
                   onClick={() => setSettingsOpen(true)}
                   aria-label="Model and system settings"
                   title="Model and system settings"
-                  className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-full border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-full border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg-strong,var(--z-surface))] dark:bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--accent-silver,var(--z-border-strong))] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--z-accent)] shrink-0" />
                   <span className="hidden sm:inline max-w-[140px] truncate">{activeModelLabel}</span>
@@ -2324,7 +2319,7 @@ export function App() {
           {bannerError && (
             <div
               role="alert"
-              className="pointer-events-auto z-glass-header px-4 py-2 bg-[var(--z-header-bg)] backdrop-blur-[24px] border-b border-[var(--glass-highlight,var(--z-border-strong))] text-xs text-[var(--z-text-primary)] flex items-center justify-center gap-2"
+              className="pointer-events-auto z-glass-header px-4 py-2 border-b border-[var(--z-border-strong)] text-xs text-[var(--z-text-primary)] flex items-center justify-center gap-2"
             >
               <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-highlight)]" />
               <span className="truncate">{bannerError}</span>
@@ -2332,7 +2327,7 @@ export function App() {
                 type="button"
                 onClick={() => setBannerError(null)}
                 aria-label="Dismiss error banner"
-                className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--glass-bg-hover)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -2345,7 +2340,7 @@ export function App() {
             <Suspense
               fallback={
                 <div className="flex-1 flex items-center justify-center">
-                  <Loader2 className="w-5 h-5 animate-spin text-[var(--z-accent)]" />
+                  <Loader2 className="w-5 h-5 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
                 </div>
               }
             >

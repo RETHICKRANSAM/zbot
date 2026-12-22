@@ -7,14 +7,18 @@
       (function () {
         try {
           var saved = localStorage.getItem('zchatbot-theme');
+          var prefersDark =
+            !window.matchMedia || window.matchMedia('(prefers-color-scheme: dark)').matches;
           var isDark =
-            saved === 'dark' ||
-            (saved === 'system'
-              ? !window.matchMedia || window.matchMedia('(prefers-color-scheme: dark)').matches
-              : saved !== 'light');
-          document.documentElement.classList.toggle('dark', isDark);
+            saved === 'dark' || (saved === 'system' ? prefersDark : saved !== 'light');
+          var root = document.documentElement;
+          root.classList.toggle('dark', isDark);
+          root.classList.toggle('light', !isDark);
+          root.style.colorScheme = isDark ? 'dark' : 'light';
         } catch (e) {
           document.documentElement.classList.add('dark');
+          document.documentElement.classList.remove('light');
+          document.documentElement.style.colorScheme = 'dark';
         }
       })();
     </script>

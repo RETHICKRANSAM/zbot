@@ -409,6 +409,12 @@ export function SettingsModal({
     }
   };
 
+  const handleThemeSelect = (next: ThemeMode) => {
+    setTheme(next);
+    themeEditedRef.current = next !== initialThemeRef.current;
+    onThemeChange(next);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (savingRef.current) return;
@@ -463,12 +469,12 @@ export function SettingsModal({
   };
 
   const inputClass =
-    'w-full min-h-[42px] px-3.5 py-2.5 rounded-xl border border-[var(--glass-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] hover:border-[var(--glass-highlight)] focus:outline-none focus:border-[var(--glass-highlight)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors';
+    'w-full min-h-[42px] px-3.5 py-2.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] shadow-[inset_0_1px_2px_rgba(32,35,43,0.03)] dark:shadow-none hover:border-[var(--z-accent)]/40 dark:hover:border-[var(--glass-highlight)] focus:outline-none focus:bg-[var(--z-surface-solid,var(--z-input-bg))] dark:focus:bg-[var(--glass-bg)] focus:border-[var(--z-accent)] dark:focus:border-[var(--glass-highlight)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors';
 
   const optionClass = 'bg-[var(--z-bg)] text-[var(--z-text-primary)]';
 
   const checkboxSwitchClass =
-    "relative inline-flex h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full border border-[var(--z-border-strong)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] transition-colors duration-200 motion-reduce:transition-none checked:bg-[var(--z-accent)] checked:border-[var(--z-accent)] before:content-[''] before:pointer-events-none before:block before:h-4 before:w-4 before:rounded-full before:bg-[var(--z-text-secondary)] before:transition-transform before:duration-200 motion-reduce:before:transition-none before:translate-x-[3px] before:translate-y-[3px] checked:before:translate-x-[23px] checked:before:bg-[var(--z-accent-contrast)] after:content-[''] after:absolute after:-inset-y-2.5 after:inset-x-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)] disabled:opacity-50 disabled:cursor-not-allowed";
+    "relative inline-flex h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft,var(--z-input-bg))] dark:bg-[var(--glass-bg)] transition-colors duration-200 motion-reduce:transition-none checked:bg-[var(--z-accent)] checked:border-[var(--z-accent)] before:content-[''] before:pointer-events-none before:block before:h-4 before:w-4 before:rounded-full before:bg-[var(--z-text-secondary)] before:transition-transform before:duration-200 motion-reduce:before:transition-none before:translate-x-[3px] before:translate-y-[3px] checked:before:translate-x-[23px] checked:before:bg-[var(--z-accent-contrast)] after:content-[''] after:absolute after:-inset-y-2.5 after:inset-x-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)] disabled:opacity-50 disabled:cursor-not-allowed";
 
   const rangeInputClass =
     'w-full h-2 rounded-full appearance-none cursor-pointer bg-[var(--z-border-strong)] accent-[var(--z-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)] disabled:opacity-50 disabled:cursor-not-allowed [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-[var(--z-text-primary)] [&::-webkit-slider-thumb]:border [&::-webkit-slider-thumb]:border-[var(--z-bg)] [&::-webkit-slider-thumb]:shadow-sm [&::-webkit-slider-thumb]:transition-transform [&::-webkit-slider-thumb]:hover:scale-110 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-[var(--z-text-primary)] [&::-moz-range-thumb]:border [&::-moz-range-thumb]:border-[var(--z-bg)]';
@@ -481,7 +487,7 @@ export function SettingsModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] bg-[#080808]/60 backdrop-blur-[6px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] bg-[#080808]/45 dark:bg-[#080808]/65 backdrop-blur-[6px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) handleRequestClose();
       }}
@@ -489,9 +495,9 @@ export function SettingsModal({
       <div
         ref={dialogPanelRef}
         tabIndex={-1}
-        className="z-glass-elevated w-full max-w-xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl border border-[var(--glass-border)] bg-[var(--z-modal-bg)] backdrop-blur-[24px] shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_20px_50px_rgba(0,0,0,0.16)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_24px_60px_rgba(0,0,0,0.72)] text-[var(--z-text-primary)] focus:outline-none z-fade-up motion-reduce:animate-none"
+        className="z-glass-elevated w-full max-w-xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--z-modal-bg)] backdrop-blur-[24px] shadow-[inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow)] dark:shadow-[inset_0_1px_0_var(--z-glass-specular-soft),0_24px_60px_rgba(0,0,0,0.72)] text-[var(--z-text-primary)] focus:outline-none z-fade-up motion-reduce:animate-none"
       >
-        <div className="sticky top-0 z-10 shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--glass-border)] bg-[var(--glass-bg)]">
+        <div className="sticky top-0 z-10 shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--z-border)] bg-[var(--glass-bg-strong,var(--z-modal-bg))]">
           <h2
             id="settings-modal-title"
             className="text-lg font-semibold tracking-tight text-[var(--z-text-primary)] truncate"
@@ -504,7 +510,7 @@ export function SettingsModal({
             disabled={saving}
             onClick={handleRequestClose}
             aria-label="Close settings"
-            className="h-10 w-10 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-xl text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="h-10 w-10 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-xl text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             <X className="w-5 h-5" />
           </button>
@@ -513,7 +519,7 @@ export function SettingsModal({
         {loading ? (
           <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
             <div className="py-12 flex items-center justify-center gap-2 text-sm text-[var(--z-text-secondary)]">
-              <Loader2 className="w-4 h-4 animate-spin text-[var(--z-accent)]" />
+              <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
               <span>Loading settings...</span>
             </div>
           </div>
@@ -521,7 +527,7 @@ export function SettingsModal({
           <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
             <div
               role="alert"
-              className="rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg-hover)] p-4 text-sm text-[var(--z-text-primary)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] dark:bg-[var(--glass-bg-hover)] p-4 text-sm text-[var(--z-text-primary)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
               <div className="flex items-start sm:items-center gap-2.5 min-w-0">
                 <AlertCircle className="w-4 h-4 mt-0.5 sm:mt-0 shrink-0 text-[var(--z-text-primary)]" />
@@ -530,7 +536,7 @@ export function SettingsModal({
               <button
                 type="button"
                 onClick={onRetryLoad}
-                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--glass-bg-strong,var(--z-surface-elevated))] border border-[var(--z-border-strong)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                 <span>Retry</span>
@@ -541,7 +547,7 @@ export function SettingsModal({
           <div className="p-4 sm:p-6 overflow-y-auto flex-1 min-h-0">
             <div
               role="alert"
-              className="rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg-hover)] p-4 text-sm text-[var(--z-text-primary)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] dark:bg-[var(--glass-bg-hover)] p-4 text-sm text-[var(--z-text-primary)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
             >
               <div className="flex items-start sm:items-center gap-2.5 min-w-0">
                 <AlertCircle className="w-4 h-4 mt-0.5 sm:mt-0 shrink-0 text-[var(--z-text-primary)]" />
@@ -550,7 +556,7 @@ export function SettingsModal({
               <button
                 type="button"
                 onClick={onRetryLoad}
-                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--glass-bg)] border border-[var(--glass-border)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--glass-bg-strong,var(--z-surface-elevated))] border border-[var(--z-border-strong)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                 <span>Retry</span>
@@ -581,22 +587,41 @@ export function SettingsModal({
                 </div>
 
                 <div className="min-w-0">
-                  <label
-                    htmlFor="settings-theme"
-                    className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]"
-                  >
-                    Theme
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label
+                      htmlFor="settings-theme"
+                      className="text-sm font-medium text-[var(--z-text-primary)]"
+                    >
+                      Theme
+                    </label>
+                    <div
+                      role="group"
+                      aria-label="Quick theme mode"
+                      className="inline-flex items-center p-0.5 rounded-lg border border-[var(--z-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)]"
+                    >
+                      {(['system', 'light', 'dark'] as const).map((mode) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          disabled={saving}
+                          aria-pressed={theme === mode}
+                          onClick={() => handleThemeSelect(mode)}
+                          className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-50 ${
+                            theme === mode
+                              ? 'bg-[var(--z-accent)] text-[var(--z-accent-contrast)] shadow-xs'
+                              : 'text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)]'
+                          }`}
+                        >
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <select
                     id="settings-theme"
                     disabled={saving}
                     value={theme}
-                    onChange={(e) => {
-                      const next = e.target.value as ThemeMode;
-                      setTheme(next);
-                      themeEditedRef.current = next !== initialThemeRef.current;
-                      onThemeChange(next);
-                    }}
+                    onChange={(e) => handleThemeSelect(e.target.value as ThemeMode)}
                     className={inputClass}
                   >
                     <option value="system" className={optionClass}>System</option>
@@ -663,11 +688,11 @@ export function SettingsModal({
                     >
                       Temperature
                     </label>
-                    <span className="px-2 py-0.5 rounded-md bg-[var(--glass-bg)] border border-[var(--glass-border)] text-xs font-mono font-medium text-[var(--z-accent)]">
+                    <span className="px-2 py-0.5 rounded-md bg-[var(--z-accent-soft)] dark:bg-[var(--glass-bg)] border border-[var(--z-border)] text-xs font-mono font-medium text-[var(--z-accent)]">
                       {temperature.toFixed(1)}
                     </span>
                   </div>
-                  <div className="min-h-[42px] flex items-center px-3.5 rounded-xl border border-[var(--glass-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] focus-within:border-[var(--glass-highlight)] transition-colors">
+                  <div className="min-h-[42px] flex items-center px-3.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)] focus-within:border-[var(--z-accent)] dark:focus-within:border-[var(--glass-highlight)] transition-colors">
                     <input
                       id="settings-temperature"
                       type="range"
@@ -747,11 +772,7 @@ export function SettingsModal({
               </div>
 
               {publicConfig?.features.web_search && (
-                <div className="pt-4 border-t border-[var(--glass-border)]">
-                  <div
-                    aria-hidden="true"
-                    className="h-px w-full bg-[var(--glass-bg)] -mt-4 mb-4"
-                  />
+                <div className="pt-4 border-t border-[var(--z-border)]">
                   <div className="flex items-center justify-between gap-4 py-1">
                     <div className="min-w-0 flex-1">
                       <label
@@ -779,7 +800,7 @@ export function SettingsModal({
               {publicConfig?.features.voice && (
                 <section
                   aria-labelledby="settings-voice-heading"
-                  className="pt-5 border-t border-[var(--glass-border)] space-y-4"
+                  className="pt-5 border-t border-[var(--z-border)] space-y-4"
                 >
                   <div className="flex items-center justify-between gap-2 pb-1">
                     <div className="min-w-0">
@@ -921,11 +942,11 @@ export function SettingsModal({
                         >
                           Speaking Speed
                         </label>
-                        <span className="px-2 py-0.5 rounded-md bg-[var(--glass-bg)] border border-[var(--glass-border)] text-xs font-mono font-medium text-[var(--z-accent)]">
+                        <span className="px-2 py-0.5 rounded-md bg-[var(--z-accent-soft)] dark:bg-[var(--glass-bg)] border border-[var(--z-border)] text-xs font-mono font-medium text-[var(--z-accent)]">
                           {voiceSpeed.toFixed(2)}x
                         </span>
                       </div>
-                      <div className="min-h-[42px] flex items-center px-3.5 rounded-xl border border-[var(--glass-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] focus-within:border-[var(--glass-highlight)] transition-colors">
+                      <div className="min-h-[42px] flex items-center px-3.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)] focus-within:border-[var(--z-accent)] dark:focus-within:border-[var(--glass-highlight)] transition-colors">
                         <input
                           id="settings-voice-speed"
                           type="range"
@@ -957,11 +978,11 @@ export function SettingsModal({
                           : 'Play voice preview'
                       }
                       onClick={() => void handlePreviewClick()}
-                      className="min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 rounded-xl border border-[var(--glass-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold text-[var(--z-text-primary)] transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                      className="min-h-[42px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)] hover:border-[var(--z-accent)]/40 dark:hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold text-[var(--z-text-primary)] transition-all shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                     >
                       {effectivePreviewStatus === 'loading' ? (
                         <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--z-accent)]" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
                           <span>Loading preview...</span>
                         </>
                       ) : effectivePreviewStatus === 'playing' ? (
@@ -981,7 +1002,7 @@ export function SettingsModal({
                   {effectivePreviewError && (
                     <div
                       role="alert"
-                      className="rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg-hover)] px-3 py-2 text-xs text-[var(--z-text-primary)] flex items-start gap-2"
+                      className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] dark:bg-[var(--glass-bg-hover)] px-3 py-2 text-xs text-[var(--z-text-primary)] flex items-start gap-2"
                     >
                       <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--z-text-primary)]" />
                       <span className="min-w-0 break-words">{effectivePreviewError}</span>
@@ -993,7 +1014,7 @@ export function SettingsModal({
               {saveError && (
                 <div
                   role="alert"
-                  className="rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg-hover)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-start gap-2.5"
+                  className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] dark:bg-[var(--glass-bg-hover)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-start gap-2.5"
                 >
                   <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-text-primary)]" />
                   <span className="min-w-0 break-words">{saveError}</span>
@@ -1003,7 +1024,7 @@ export function SettingsModal({
               {savedNotice && (
                 <div
                   role="status"
-                  className="rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg-hover)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-center gap-2.5"
+                  className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-accent-soft)] dark:bg-[var(--glass-bg-hover)] px-3.5 py-2.5 text-sm text-[var(--z-text-primary)] flex items-center gap-2.5"
                 >
                   <CheckCircle2 className="w-4 h-4 shrink-0 text-[var(--z-accent)]" />
                   <span>Settings saved.</span>
@@ -1011,21 +1032,21 @@ export function SettingsModal({
               )}
             </div>
 
-            <div className="sticky bottom-0 z-10 shrink-0 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 px-4 sm:px-6 py-3.5 border-t border-[var(--glass-border)] bg-[var(--glass-bg)]">
+            <div className="sticky bottom-0 z-10 shrink-0 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 px-4 sm:px-6 py-3.5 border-t border-[var(--z-border)] bg-[var(--glass-bg-strong,var(--z-modal-bg))]">
               <button
                 type="button"
                 disabled={saving}
                 onClick={handleRequestClose}
-                className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center px-4 py-2 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] text-sm font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center px-4 py-2 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)] text-sm font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:border-[var(--z-accent)]/40 dark:hover:border-[var(--glass-highlight)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 Close
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.25)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)]"
+                className="min-h-[44px] w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-semibold shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)]"
               >
-                {saving && <Loader2 className="w-4 h-4 animate-spin" />}
+                {saving && <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none" />}
                 <span>Save Settings</span>
               </button>
             </div>

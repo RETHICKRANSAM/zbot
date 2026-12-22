@@ -223,13 +223,13 @@ export function Sidebar({
     <div
       className={`z-glass-sidebar flex flex-col h-full shrink-0 text-[var(--z-text-primary)] ${
         isMobileDrawer
-          ? 'w-[260px] max-w-[85vw] border-r border-[var(--glass-border,var(--z-border))] pl-[env(safe-area-inset-left)]'
+          ? 'w-[260px] max-w-[85vw] border-r border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] pl-[env(safe-area-inset-left)]'
           : 'w-[258px] min-w-[258px]'
       }`}
     >
       {/* Header & Top Navigation */}
       <div
-        className={`px-3 pb-3 border-b border-[var(--glass-border,var(--z-border))] space-y-2.5 ${
+        className={`px-3 pb-3 border-b border-[var(--z-border)] space-y-2.5 ${
           isMobileDrawer ? 'pt-[max(0.875rem,env(safe-area-inset-top))]' : 'pt-3.5'
         }`}
       >
@@ -247,7 +247,7 @@ export function Sidebar({
               type="button"
               onClick={onCloseMobile}
               aria-label="Close sidebar"
-              className="lg:hidden p-1.5 rounded-lg border border-transparent hover:border-[var(--glass-border,var(--z-border))] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              className="lg:hidden p-1.5 rounded-lg border border-transparent hover:border-[var(--z-border-strong)] dark:hover:border-[var(--glass-border,var(--z-border))] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -261,7 +261,7 @@ export function Sidebar({
               onNewChat();
               onCloseMobile();
             }}
-            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-surface))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] hover:border-[var(--glass-highlight,var(--z-border-strong))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] active:scale-[0.99] text-[13px] font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg-strong,var(--z-surface))] dark:bg-[var(--glass-bg,var(--z-surface))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] hover:border-[var(--accent-silver,var(--z-border-strong))] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] active:scale-[0.99] text-[13px] font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             <span className="inline-flex items-center gap-2.5">
               <SquarePen className="w-4 h-4 text-[var(--z-accent)]" />
@@ -280,8 +280,8 @@ export function Sidebar({
               aria-pressed={workspaceMode === 'images'}
               className={`w-full flex items-center justify-between px-3 py-2 rounded-xl border text-xs font-medium transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
                 workspaceMode === 'images'
-                  ? 'bg-[var(--glass-bg-hover,var(--z-surface-elevated))] border-[var(--glass-highlight,var(--z-border-strong))] text-[var(--z-text-primary)] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
-                  : 'border-transparent bg-transparent text-[var(--z-text-secondary)] hover:bg-[var(--glass-bg,var(--z-surface-hover))] hover:border-[var(--glass-border,var(--z-border))] hover:text-[var(--z-text-primary)]'
+                  ? 'bg-[var(--glass-bg-strong,var(--z-surface-elevated))] dark:bg-[var(--glass-bg-hover,var(--z-surface-hover))] border-[var(--z-border-strong)] dark:border-[var(--glass-highlight,var(--z-border-strong))] text-[var(--z-text-primary)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]'
+                  : 'border-transparent bg-transparent text-[var(--z-text-secondary)] hover:bg-[var(--glass-bg-strong,var(--z-surface-hover))] dark:hover:bg-[var(--glass-bg,var(--z-surface-hover))] hover:border-[var(--z-border)] hover:text-[var(--z-text-primary)]'
               }`}
             >
               <span className="inline-flex items-center gap-2">
@@ -307,14 +307,14 @@ export function Sidebar({
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Search conversations..."
             aria-label="Search conversations"
-            className="w-full pl-8.5 pr-7 py-1.5 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-input-bg))] text-[13px] text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:bg-[var(--glass-bg-hover,var(--z-input-bg))] focus:border-[var(--glass-highlight,var(--z-border-strong))] focus-visible:ring-1 focus-visible:ring-[var(--glass-highlight,var(--z-border-strong))] transition-colors motion-reduce:transition-none"
+            className="w-full pl-8.5 pr-7 py-1.5 rounded-xl border border-[var(--z-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg,var(--z-input-bg))] text-[13px] text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] focus:outline-none focus:bg-[var(--glass-bg-strong,var(--z-input-bg))] dark:focus:bg-[var(--glass-bg-hover,var(--z-input-bg))] focus:border-[var(--z-border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] transition-colors motion-reduce:transition-none [&::-webkit-search-cancel-button]:appearance-none [&::-webkit-search-decoration]:appearance-none"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => onSearchChange('')}
               aria-label="Clear search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)]"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded-md text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -329,14 +329,14 @@ export function Sidebar({
             {[1, 2, 3, 4].map((i) => (
               <div
                 key={i}
-                className="h-9 rounded-xl bg-[var(--glass-bg,var(--z-surface))] border border-[var(--glass-border,var(--z-border))] animate-pulse motion-reduce:animate-none"
+                className="h-9 rounded-xl bg-[var(--z-skeleton-bg,var(--z-surface-hover))] border border-[var(--z-border)] animate-pulse motion-reduce:animate-none"
               />
             ))}
           </div>
         ) : error ? (
           <div
             role="alert"
-            className="p-3 rounded-xl border border-[var(--glass-highlight,var(--z-border-strong))] bg-[var(--glass-bg-hover,var(--z-highlight-soft))] text-xs text-[var(--z-text-primary)] space-y-2"
+            className="p-3 rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] dark:bg-[var(--glass-bg-hover,var(--z-highlight-soft))] text-xs text-[var(--z-text-primary)] space-y-2"
           >
             <div className="flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--z-highlight)]" />
@@ -345,7 +345,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={onRetryLoad}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--glass-bg,var(--z-surface-elevated))] border border-[var(--glass-border,var(--z-border))] font-medium hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-colors motion-reduce:transition-none"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--glass-bg-strong,var(--z-surface-elevated))] border border-[var(--z-border-strong)] font-medium hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               <RefreshCw className="w-3 h-3 text-[var(--z-accent)]" />
               <span>Retry</span>
@@ -353,7 +353,7 @@ export function Sidebar({
           </div>
         ) : conversations.length === 0 ? (
           <div className="px-3 py-12 text-center text-xs text-[var(--z-text-muted)] space-y-2.5">
-            <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--glass-bg,var(--z-surface))] border border-[var(--glass-border,var(--z-border))] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] flex items-center justify-center text-[var(--z-accent)]">
+            <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--glass-bg-strong,var(--z-surface))] dark:bg-[var(--glass-bg,var(--z-surface))] border border-[var(--z-border)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] flex items-center justify-center text-[var(--z-accent)]">
               <MessageSquare className="w-4 h-4" />
             </div>
             <p>{searchQuery ? 'No matching conversations found.' : 'Your recent chats will appear here.'}</p>
@@ -361,7 +361,7 @@ export function Sidebar({
               <button
                 type="button"
                 onClick={() => onSearchChange('')}
-                className="text-[var(--z-accent)] hover:underline font-medium"
+                className="text-[var(--z-accent)] hover:underline font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] rounded px-1"
               >
                 Clear search
               </button>
@@ -394,7 +394,7 @@ export function Sidebar({
                     return (
                       <div
                         key={conv.id}
-                        className="flex items-center gap-1 p-1.5 rounded-xl bg-[var(--glass-bg-hover,var(--z-input-bg))] border border-[var(--glass-highlight,var(--z-border-strong))]"
+                        className="flex items-center gap-1 p-1.5 rounded-xl bg-[var(--glass-bg-strong,var(--z-input-bg))] dark:bg-[var(--glass-bg-hover,var(--z-input-bg))] border border-[var(--z-border-strong)]"
                       >
                         <input
                           type="text"
@@ -410,7 +410,7 @@ export function Sidebar({
                           disabled={isBusy}
                           onClick={() => void commitRename()}
                           aria-label="Save title"
-                          className="p-1 rounded-lg text-[var(--z-accent)] hover:bg-[var(--glass-bg,var(--z-surface-hover))]"
+                          className="p-1 rounded-lg text-[var(--z-accent)] hover:bg-[var(--z-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                         >
                           <Check className="w-3.5 h-3.5" />
                         </button>
@@ -418,7 +418,7 @@ export function Sidebar({
                           type="button"
                           onClick={() => setEditingId(null)}
                           aria-label="Cancel rename"
-                          className="p-1 rounded-lg text-[var(--z-text-muted)] hover:bg-[var(--glass-bg,var(--z-surface-hover))]"
+                          className="p-1 rounded-lg text-[var(--z-text-muted)] hover:bg-[var(--z-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -431,14 +431,14 @@ export function Sidebar({
                       key={conv.id}
                       className={`group relative flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[13px] border transition-all duration-150 motion-reduce:transition-none ${
                         isActive
-                          ? 'bg-[var(--glass-bg-hover)] border-[var(--glass-highlight)] text-[var(--z-text-primary)] font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
-                          : 'border-transparent text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg)] hover:border-[var(--glass-border,var(--z-border))]'
+                          ? 'bg-[var(--glass-bg-strong,var(--glass-bg-hover))] dark:bg-[var(--glass-bg-hover)] border-[var(--z-border-strong)] dark:border-[var(--glass-highlight)] text-[var(--z-text-primary)] font-medium shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]'
+                          : 'border-transparent text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-strong,var(--glass-bg))] dark:hover:bg-[var(--glass-bg)] hover:border-[var(--z-border)]'
                       }`}
                     >
                       {isActive && (
                         <span
                           aria-hidden="true"
-                          className="w-1 h-4 rounded-full bg-[var(--z-highlight)] shrink-0"
+                          className="w-1 h-4 rounded-full bg-[var(--z-accent)] dark:bg-[var(--accent-silver,var(--z-highlight))] shrink-0"
                         />
                       )}
                       <button
@@ -460,7 +460,7 @@ export function Sidebar({
                             disabled={isBusy}
                             onClick={() => void confirmDelete(conv.id)}
                             aria-label={`Confirm delete ${conv.title}`}
-                            className="px-2 py-0.5 rounded-md bg-[var(--z-highlight)] text-[var(--z-accent-contrast)] text-xs font-medium hover:opacity-90 transition-opacity motion-reduce:transition-none"
+                            className="px-2 py-0.5 rounded-md bg-[var(--z-highlight)] text-[var(--z-accent-contrast)] text-xs font-medium hover:opacity-90 transition-opacity motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                           >
                             Delete
                           </button>
@@ -468,7 +468,7 @@ export function Sidebar({
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
                             aria-label="Cancel delete"
-                            className="p-1 rounded text-[var(--z-text-muted)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))]"
+                            className="p-1 rounded text-[var(--z-text-muted)] hover:bg-[var(--z-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
@@ -479,7 +479,7 @@ export function Sidebar({
                             type="button"
                             onClick={() => startEditing(conv)}
                             aria-label={`Rename ${conv.title}`}
-                            className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--z-accent)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                            className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--z-accent)] hover:bg-[var(--z-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                           >
                             <Pencil className="w-3.5 h-3.5" />
                           </button>
@@ -490,7 +490,7 @@ export function Sidebar({
                               setConfirmDeleteId(conv.id);
                             }}
                             aria-label={`Delete ${conv.title}`}
-                            className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--z-highlight)] hover:bg-[var(--glass-bg-hover,var(--z-highlight-soft))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                            className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--z-highlight)] hover:bg-[var(--z-highlight-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -507,11 +507,11 @@ export function Sidebar({
 
       {/* Footer / Profile & Settings */}
       <div
-        className={`p-2.5 border-t border-[var(--glass-border,var(--z-border))] ${
+        className={`p-2.5 border-t border-[var(--z-border)] ${
           isMobileDrawer ? 'pb-[max(0.625rem,env(safe-area-inset-bottom))]' : ''
         }`}
       >
-        <div className="rounded-2xl bg-[var(--glass-bg,var(--z-surface))] border border-[var(--glass-border,var(--z-border))] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] p-2.5 space-y-2.5">
+        <div className="rounded-2xl bg-[var(--glass-bg-strong,var(--z-surface))] dark:bg-[var(--glass-bg,var(--z-surface))] border border-[var(--z-border)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] p-2.5 space-y-2.5">
           <div className="px-0.5 flex items-center gap-2.5">
             {avatarUrl && !avatarLoadError ? (
               <img
@@ -519,12 +519,12 @@ export function Sidebar({
                 alt={displayName || userEmail || 'User avatar'}
                 referrerPolicy="no-referrer"
                 onError={() => setAvatarLoadError(true)}
-                className="w-8 h-8 rounded-full object-cover ring-1 ring-[var(--glass-highlight,var(--z-border-strong))] shrink-0"
+                className="w-8 h-8 rounded-full object-cover ring-1 ring-[var(--z-border-strong)] shrink-0"
               />
             ) : (
               <div
                 aria-hidden="true"
-                className="w-8 h-8 rounded-full bg-[var(--z-accent)] text-[var(--z-accent-contrast)] text-xs font-semibold flex items-center justify-center shrink-0 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]"
+                className="w-8 h-8 rounded-full bg-[var(--z-accent)] text-[var(--z-accent-contrast)] text-xs font-semibold flex items-center justify-center shrink-0 shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]"
               >
                 {(displayName || userEmail || 'U').charAt(0).toUpperCase()}
               </div>
@@ -546,7 +546,7 @@ export function Sidebar({
                 onOpenSettings();
                 onCloseMobile();
               }}
-              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl border border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-input-bg))] hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg,var(--z-input-bg))] hover:border-[var(--accent-silver,var(--z-border-strong))] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               <Settings className="w-3.5 h-3.5 text-[var(--z-accent)]" />
               <span>Settings</span>
@@ -556,7 +556,7 @@ export function Sidebar({
               onClick={onToggleTheme}
               aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
               title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="p-2 rounded-xl border border-transparent hover:border-[var(--glass-border,var(--z-border))] bg-transparent hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] text-[var(--z-accent)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              className="p-2 rounded-xl border border-transparent hover:border-[var(--z-border)] bg-transparent hover:bg-[var(--z-surface-hover)] text-[var(--z-accent)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
@@ -568,7 +568,7 @@ export function Sidebar({
               }}
               aria-label="Sign out"
               title="Sign out"
-              className="p-2 rounded-xl border border-transparent hover:border-[var(--glass-border,var(--z-border))] bg-transparent hover:bg-[var(--glass-bg-hover,var(--z-highlight-soft))] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              className="p-2 rounded-xl border border-transparent hover:border-[var(--z-border)] bg-transparent hover:bg-[var(--z-highlight-soft)] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               <LogOut className="w-3.5 h-3.5" />
             </button>
@@ -586,7 +586,7 @@ export function Sidebar({
         inert={!desktopOpen}
         className={`hidden lg:flex shrink-0 overflow-hidden transition-[width,margin,padding,opacity] duration-250 ease-out motion-reduce:transition-none ${
           desktopOpen
-            ? 'w-[260px] h-full lg:h-[calc(100%-1.25rem)] lg:my-2.5 lg:ml-2.5 lg:rounded-2xl border border-[var(--glass-border,var(--z-border))] shadow-[0_14px_36px_-12px_rgba(9,9,9,0.14)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.52)] opacity-100'
+            ? 'w-[260px] h-full lg:h-[calc(100%-1.25rem)] lg:my-2.5 lg:ml-2.5 lg:rounded-[22px] lg:border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] shadow-[var(--z-shadow-card)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.52)] opacity-100'
             : 'w-0 h-full m-0 p-0 border-0 opacity-0 pointer-events-none'
         }`}
       >
@@ -597,7 +597,7 @@ export function Sidebar({
       {isOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex">
           <div
-            className={`fixed inset-0 bg-black/55 backdrop-blur-sm transition-opacity duration-200 motion-reduce:transition-none ${
+            className={`fixed inset-0 bg-[#080808]/45 dark:bg-[#080808]/60 backdrop-blur-sm transition-opacity duration-200 motion-reduce:transition-none ${
               drawerEntered ? 'opacity-100' : 'opacity-0'
             }`}
             onClick={onCloseMobile}

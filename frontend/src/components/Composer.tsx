@@ -776,11 +776,15 @@ export function Composer({
   return (
     <div
       ref={composerRootRef}
-      className="absolute inset-x-0 bottom-0 z-20 pointer-events-none px-3 sm:px-6 pt-2 pb-[max(0.625rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]"
+      className="absolute inset-x-0 bottom-0 z-20 pointer-events-none px-3 sm:px-6 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]"
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-[calc(2.75rem+env(safe-area-inset-bottom))] bg-gradient-to-t from-[var(--bg-primary)] via-[var(--bg-primary)]/95 via-60% to-transparent"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-[calc(var(--z-composer-height,10rem)+1.25rem)]"
+        style={{
+          background:
+            'linear-gradient(to bottom, var(--z-scrim-top, transparent) 0%, var(--z-scrim-mid, var(--bg-primary)) 48%, var(--z-scrim-end, var(--bg-primary)) 100%)',
+        }}
       />
       <div className="relative max-w-3xl mx-auto pointer-events-auto">
         <div
@@ -789,14 +793,14 @@ export function Composer({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`z-glass-composer rounded-[24px] p-2.5 sm:p-3 transition-all duration-200 ${
+          className={`z-glass-composer rounded-[24px] p-2.5 sm:p-3 transition-all duration-200 motion-reduce:transition-none ${
             isDragActive
-              ? 'border-[var(--glass-highlight)] ring-2 ring-[var(--glass-highlight)]'
-              : 'focus-within:ring-1 focus-within:ring-[var(--glass-border)]'
+              ? 'border-[var(--z-accent)] ring-2 ring-[var(--z-accent-soft)]'
+              : 'focus-within:ring-2 focus-within:ring-[var(--z-accent-soft)]'
           }`}
         >
           {isDragActive && (
-            <div className="mb-2 rounded-xl border border-dashed border-[var(--glass-highlight)] bg-[var(--glass-bg)] px-3 py-2 text-center text-xs font-medium text-[var(--text-primary)]">
+            <div className="mb-2 rounded-xl border border-dashed border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg))] px-3 py-2 text-center text-xs font-medium text-[var(--text-primary)]">
               Drop file to attach
             </div>
           )}
@@ -804,7 +808,7 @@ export function Composer({
           {features.voice && voiceError && (
             <div
               role="alert"
-              className="mb-2 rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg-hover)] px-3 py-2 text-xs text-[var(--text-primary)] flex items-start justify-between gap-2"
+              className="mb-2 rounded-xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg-hover))] px-3 py-2 text-xs text-[var(--text-primary)] flex items-start justify-between gap-2"
             >
               <div className="flex items-start gap-2 min-w-0">
                 <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--z-highlight)]" />
@@ -814,7 +818,7 @@ export function Composer({
                 type="button"
                 onClick={() => setVoiceError(null)}
                 aria-label="Dismiss voice error"
-                className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--glass-bg-hover)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -825,17 +829,17 @@ export function Composer({
             <div
               role="status"
               aria-live="polite"
-              className="mb-2 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] px-3 py-2 flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]"
+              className="mb-2 rounded-xl border border-[var(--z-border)] bg-[var(--glass-bg)] px-3 py-2 flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]"
             >
               <span className="inline-flex items-center gap-2 min-w-0">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--z-accent)] shrink-0" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none text-[var(--z-accent)] shrink-0" />
                 <span className="truncate">Requesting microphone access...</span>
               </span>
               <button
                 type="button"
                 onClick={handleCancelRecording}
                 aria-label="Cancel recording"
-                className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--glass-border)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>Cancel</span>
@@ -847,19 +851,19 @@ export function Composer({
             <div
               role="status"
               aria-live="polite"
-              className="mb-2 rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg)] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+              className="mb-2 rounded-xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg))] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <span
                   aria-hidden="true"
-                  className="w-2 h-2 rounded-full bg-[var(--z-highlight)] animate-pulse shrink-0"
+                  className="w-2 h-2 rounded-full bg-[var(--z-highlight)] animate-pulse motion-reduce:animate-none shrink-0"
                 />
                 <div aria-hidden="true" className="flex items-center gap-[3px] h-4">
-                  <span className="w-[2.5px] h-2 rounded-full bg-[var(--z-accent)] animate-pulse" />
-                  <span className="w-[2.5px] h-3.5 rounded-full bg-[var(--z-highlight)] animate-pulse [animation-delay:120ms]" />
-                  <span className="w-[2.5px] h-4 rounded-full bg-[var(--z-accent)] animate-pulse [animation-delay:240ms]" />
-                  <span className="w-[2.5px] h-2.5 rounded-full bg-[var(--z-highlight)] animate-pulse [animation-delay:80ms]" />
-                  <span className="w-[2.5px] h-3.5 rounded-full bg-[var(--z-accent)] animate-pulse [animation-delay:180ms]" />
+                  <span className="w-[2.5px] h-2 rounded-full bg-[var(--z-accent)] animate-pulse motion-reduce:animate-none" />
+                  <span className="w-[2.5px] h-3.5 rounded-full bg-[var(--z-highlight)] animate-pulse motion-reduce:animate-none [animation-delay:120ms]" />
+                  <span className="w-[2.5px] h-4 rounded-full bg-[var(--z-accent)] animate-pulse motion-reduce:animate-none [animation-delay:240ms]" />
+                  <span className="w-[2.5px] h-2.5 rounded-full bg-[var(--z-highlight)] animate-pulse motion-reduce:animate-none [animation-delay:80ms]" />
+                  <span className="w-[2.5px] h-3.5 rounded-full bg-[var(--z-accent)] animate-pulse motion-reduce:animate-none [animation-delay:180ms]" />
                 </div>
                 <span className="text-xs font-medium text-[var(--text-primary)]">
                   Recording
@@ -877,7 +881,7 @@ export function Composer({
                   type="button"
                   onClick={handleCancelRecording}
                   aria-label="Cancel recording"
-                  className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--glass-border)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>Cancel</span>
@@ -886,7 +890,7 @@ export function Composer({
                   type="button"
                   onClick={handleStopAndTranscribe}
                   aria-label="Stop recording"
-                  className="inline-flex items-center gap-1.5 min-h-[30px] px-3 py-1 rounded-full bg-[#191919] text-[#F5F5F5] hover:bg-[#303030] dark:bg-[#F5F5F5] dark:text-[#080808] dark:hover:bg-[#C8C8C8] text-xs font-semibold shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="inline-flex items-center gap-1.5 min-h-[30px] px-3 py-1 rounded-full bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] text-xs font-semibold shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <Square className="w-3 h-3 fill-current" />
                   <span>Stop &amp; Transcribe</span>
@@ -899,17 +903,17 @@ export function Composer({
             <div
               role="status"
               aria-live="polite"
-              className="mb-2 rounded-xl border border-[var(--glass-highlight)] bg-[var(--glass-bg)] px-3 py-2 flex items-center justify-between gap-2 text-xs text-[var(--text-primary)]"
+              className="mb-2 rounded-xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg))] px-3 py-2 flex items-center justify-between gap-2 text-xs text-[var(--text-primary)]"
             >
               <span className="inline-flex items-center gap-2 min-w-0">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--z-accent)] shrink-0" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none text-[var(--z-accent)] shrink-0" />
                 <span className="font-medium truncate">Transcribing voice...</span>
               </span>
               <button
                 type="button"
                 onClick={handleCancelTranscription}
                 aria-label="Cancel transcription"
-                className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--glass-border)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 <X className="w-3.5 h-3.5" />
                 <span>Cancel</span>
@@ -920,14 +924,14 @@ export function Composer({
           {(selectedFileName || (features.voice && detectedVoiceLabel && value.trim().length > 0)) && (
             <div className="px-1.5 pb-2 flex flex-wrap items-center gap-2">
               {selectedFileName && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--glass-bg)] border border-[var(--glass-border)] text-xs font-medium text-[var(--text-primary)]">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--z-code-header)] border border-[var(--z-border)] text-xs font-medium text-[var(--text-primary)]">
                   <Paperclip className="w-3 h-3 text-[var(--z-accent)] shrink-0" />
                   <span className="max-w-[200px] truncate">{selectedFileName}</span>
                   <button
                     type="button"
                     onClick={() => setSelectedFileName(null)}
                     aria-label="Remove attached file"
-                    className="p-0.5 rounded-full text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--glass-bg-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    className="p-0.5 rounded-full text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -938,7 +942,7 @@ export function Composer({
                 <span
                   role="status"
                   aria-label={`Detected voice language: ${detectedVoiceLabel}`}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--glass-bg)] border border-[var(--glass-border)] text-xs font-medium text-[var(--text-primary)]"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--z-code-header)] border border-[var(--z-border)] text-xs font-medium text-[var(--text-primary)]"
                 >
                   <Mic className="w-3 h-3 text-[var(--z-accent)] shrink-0" />
                   <span>Detected: {detectedVoiceLabel}</span>
@@ -949,7 +953,7 @@ export function Composer({
                       onVoiceTranscribedRef.current?.(null);
                     }}
                     aria-label="Clear detected voice language"
-                    className="p-0.5 rounded-full text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--glass-bg-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    className="p-0.5 rounded-full text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -985,7 +989,7 @@ export function Composer({
                 onClick={() => void handleStartRecording()}
                 aria-label="Start voice recording"
                 title="Voice input"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full border border-transparent text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--glass-border)] hover:bg-[var(--glass-bg-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-all duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-full border border-transparent text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-all duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 <Mic className="w-4 h-4" />
               </button>
@@ -997,7 +1001,7 @@ export function Composer({
                 onClick={onStop}
                 aria-label="Stop generating"
                 title="Stop generating"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#191919] text-[#F5F5F5] hover:bg-[#303030] dark:bg-[#F5F5F5] dark:text-[#080808] dark:hover:bg-[#C8C8C8] active:scale-95 shadow-[0_4px_14px_rgba(0,0,0,0.28)] transition-all duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-95 motion-reduce:active:scale-100 shadow-[var(--z-shadow-card)] transition-all duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 <Square className="w-3.5 h-3.5 fill-current" />
               </button>
@@ -1008,14 +1012,14 @@ export function Composer({
                 disabled={!value.trim() || disabled || voiceState !== 'idle'}
                 aria-label="Send message"
                 title="Send message"
-                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#191919] text-[#F5F5F5] hover:bg-[#303030] dark:bg-[#F5F5F5] dark:text-[#080808] dark:hover:bg-[#C8C8C8] active:scale-95 disabled:opacity-25 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:bg-[#191919] dark:disabled:hover:bg-[#F5F5F5] shadow-[0_4px_14px_rgba(0,0,0,0.28)] transition-all duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-95 motion-reduce:active:scale-100 disabled:opacity-25 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:bg-[var(--z-accent)] shadow-[var(--z-shadow-card)] transition-all duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 <ArrowUp className="w-4 h-4" />
               </button>
             )}
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-2 px-1 mt-1.5 border-t border-[rgba(9,9,9,0.08)] dark:border-[rgba(255,255,255,0.08)]">
+          <div className="flex items-center justify-between gap-2 pt-2 px-1 mt-1.5 border-t border-[var(--z-border)]">
             <div className="flex items-center gap-1 flex-wrap min-w-0">
               {features.documents && (
                 <>
@@ -1033,7 +1037,7 @@ export function Composer({
                     onClick={() => fileInputRef.current?.click()}
                     aria-label="Attach document"
                     title="Attach document"
-                    className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent hover:border-[var(--glass-border)] hover:bg-[var(--glass-bg-hover)] transition-all duration-150 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] transition-all duration-150 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
                     <Paperclip className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                     <span className="hidden sm:inline">Attach</span>
@@ -1057,7 +1061,7 @@ export function Composer({
                     onClick={() => imageInputRef.current?.click()}
                     aria-label="Upload image to edit"
                     title="Upload PNG, JPG, or WebP image to edit"
-                    className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent hover:border-[var(--glass-border)] hover:bg-[var(--glass-bg-hover)] transition-all duration-150 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] transition-all duration-150 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
                     <ImagePlus className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                     <span className="hidden sm:inline">Upload image</span>
@@ -1074,14 +1078,14 @@ export function Composer({
                   aria-label={webSearchEnabled ? 'Disable web search' : 'Enable web search'}
                   className={`inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-xs font-medium transition-all duration-150 disabled:opacity-45 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
                     webSearchEnabled
-                      ? 'bg-[var(--glass-bg-hover)] text-[var(--text-primary)] border border-[var(--glass-border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]'
-                      : 'text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--glass-bg)] hover:border-[var(--glass-border)] border border-transparent'
+                      ? 'bg-[var(--z-accent-soft)] text-[var(--text-primary)] border border-[var(--z-border-strong)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]'
+                      : 'text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--z-surface-hover)] hover:border-[var(--z-border)] border border-transparent'
                   }`}
                 >
                   <span
                     aria-hidden="true"
                     className={`w-1.5 h-1.5 rounded-full ${
-                      webSearchEnabled ? 'bg-[var(--z-highlight)]' : 'bg-[var(--z-text-muted)] opacity-50'
+                      webSearchEnabled ? 'bg-[var(--z-accent)]' : 'bg-[var(--z-text-muted)] opacity-50'
                     }`}
                   />
                   <Globe className={`w-3.5 h-3.5 ${webSearchEnabled ? 'text-[var(--z-accent)]' : ''}`} />
@@ -1096,10 +1100,10 @@ export function Composer({
                   value={selectedModel || models[0]}
                   disabled={isStreaming || disabled}
                   onChange={(e) => onSelectModel(e.target.value)}
-                  className="min-h-[30px] px-2 sm:px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--glass-border)] bg-transparent hover:bg-[var(--glass-bg-hover)] focus:bg-[var(--glass-bg-hover)] text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus:outline-none focus:border-[var(--glass-highlight)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] transition-all duration-150 max-w-[120px] sm:max-w-[165px] truncate disabled:opacity-45 cursor-pointer"
+                  className="min-h-[30px] px-2 sm:px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] bg-transparent hover:bg-[var(--z-surface-hover)] focus:bg-[var(--z-surface-hover)] text-[11px] font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] focus:outline-none focus:border-[var(--z-border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] transition-all duration-150 max-w-[120px] sm:max-w-[165px] truncate disabled:opacity-45 cursor-pointer"
                 >
                   {models.map((m) => (
-                    <option key={m} value={m} className="bg-[var(--bg-primary)] text-[var(--text-primary)]">
+                    <option key={m} value={m} className="bg-[var(--z-bg)] text-[var(--text-primary)]">
                       {m}
                     </option>
                   ))}
@@ -1112,7 +1116,7 @@ export function Composer({
             </span>
           </div>
         </div>
-        <p className="relative mt-1.5 text-center text-[10px] sm:text-[11px] text-[var(--z-text-muted)]">
+        <p className="relative mt-2 leading-tight text-center text-[10px] sm:text-[11px] text-[var(--z-text-muted)]">
           Z Chatbot may make mistakes. Verify important details.
         </p>
       </div>

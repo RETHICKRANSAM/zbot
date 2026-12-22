@@ -72,8 +72,8 @@ function CodeBlock({ language, rawText, children }: CodeBlockProps) {
   };
 
   return (
-    <div className="my-4 rounded-2xl overflow-hidden border border-[var(--glass-border)] bg-[#FAFAFA] dark:bg-[rgba(17,17,19,0.92)] shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_8px_24px_-12px_rgba(9,9,9,0.08)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_30px_-14px_rgba(0,0,0,0.65)]">
-      <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-[var(--glass-border)] bg-[rgba(9,9,9,0.035)] dark:bg-[rgba(255,255,255,0.035)] text-xs text-[var(--text-secondary)]">
+    <div className="my-4 rounded-2xl overflow-hidden border border-[var(--z-border)] bg-[var(--z-code-bg)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow-card)]">
+      <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-[var(--z-border)] bg-[var(--z-code-header)] text-xs text-[var(--text-secondary)]">
         <div className="flex items-center gap-2 min-w-0">
           <Code2 className="w-3.5 h-3.5 text-[var(--z-accent)] shrink-0" />
           <span className="font-mono font-medium lowercase truncate text-[var(--text-primary)]">
@@ -84,7 +84,7 @@ function CodeBlock({ language, rawText, children }: CodeBlockProps) {
           type="button"
           onClick={handleCopy}
           aria-label="Copy code block"
-          className="inline-flex items-center gap-1.5 min-h-[28px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--glass-border)] hover:bg-[var(--glass-bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          className="inline-flex items-center gap-1.5 min-h-[28px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--glass-bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
         >
           {copied ? (
             <>
@@ -171,7 +171,7 @@ function MarkdownCode({ className, children, ...props }: ComponentPropsWithoutRe
 
   return (
     <code
-      className="px-1.5 py-0.5 rounded-md bg-[var(--glass-bg-hover)] border border-[var(--glass-border)] font-mono text-[13px] text-[var(--text-primary)]"
+      className="px-1.5 py-0.5 rounded-md bg-[var(--z-code-header)] border border-[var(--z-border)] font-mono text-[13px] text-[var(--text-primary)]"
       {...props}
     >
       {children}
@@ -244,28 +244,28 @@ const MARKDOWN_COMPONENTS: Components = {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="text-[var(--z-accent)] underline decoration-[var(--glass-highlight)] underline-offset-4 hover:text-[var(--text-primary)] hover:decoration-[var(--z-accent)] transition-colors duration-150"
+      className="text-[var(--z-accent)] underline decoration-[var(--z-border-strong)] underline-offset-4 hover:text-[var(--text-primary)] hover:decoration-[var(--z-accent)] transition-colors duration-150"
     >
       {children}
     </a>
   ),
   table: ({ children }) => (
-    <div className="overflow-x-auto my-4 rounded-2xl border border-[var(--glass-border)] bg-[#FAFAFA] dark:bg-[rgba(17,17,19,0.92)] shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_8px_24px_-12px_rgba(9,9,9,0.08)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_12px_30px_-14px_rgba(0,0,0,0.6)]">
+    <div className="overflow-x-auto my-4 rounded-2xl border border-[var(--z-border)] bg-[var(--z-code-bg)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow-card)]">
       <table className="min-w-full border-collapse text-sm">{children}</table>
     </div>
   ),
   tr: ({ children }) => (
-    <tr className="last:[&>td]:border-b-0 hover:bg-[var(--glass-bg)] transition-colors">
+    <tr className="last:[&>td]:border-b-0 hover:bg-[var(--z-surface-hover)] transition-colors">
       {children}
     </tr>
   ),
   th: ({ children }) => (
-    <th className="border-b border-r last:border-r-0 border-[var(--glass-border)] bg-[rgba(9,9,9,0.04)] dark:bg-[rgba(255,255,255,0.04)] px-4 py-2.5 text-left font-semibold text-[var(--text-primary)] [&_code]:whitespace-nowrap">
+    <th className="border-b border-r last:border-r-0 border-[var(--z-border)] bg-[var(--z-code-header)] px-4 py-2.5 text-left font-semibold text-[var(--text-primary)] [&_code]:whitespace-nowrap">
       {children}
     </th>
   ),
   td: ({ children }) => (
-    <td className="border-b border-r last:border-r-0 border-[var(--glass-border)] px-4 py-2.5 text-[var(--text-primary)] [&_code]:whitespace-nowrap">
+    <td className="border-b border-r last:border-r-0 border-[var(--z-border)] px-4 py-2.5 text-[var(--text-primary)] [&_code]:whitespace-nowrap">
       {children}
     </td>
   ),

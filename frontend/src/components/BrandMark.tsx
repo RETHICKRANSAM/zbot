@@ -34,8 +34,8 @@ export function BrandMark({ size = 'sm', glow = false, className = '' }: BrandMa
           aria-hidden="true"
           className={
             isHeroSize
-              ? 'absolute -inset-5 rounded-full bg-[#090909]/[0.08] dark:bg-white/[0.14] blur-2xl z-glow-pulse motion-reduce:animate-none pointer-events-none'
-              : 'absolute -inset-1.5 rounded-full bg-[#090909]/[0.06] dark:bg-white/[0.08] blur-lg z-glow-pulse motion-reduce:animate-none pointer-events-none'
+              ? 'absolute -inset-5 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.95)_0%,rgba(174,182,195,0.28)_55%,transparent_100%)] dark:bg-none dark:bg-white/[0.14] blur-2xl z-glow-pulse motion-reduce:animate-none pointer-events-none'
+              : 'absolute -inset-1.5 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.9)_0%,rgba(174,182,195,0.22)_58%,transparent_100%)] dark:bg-none dark:bg-white/[0.08] blur-lg z-glow-pulse motion-reduce:animate-none pointer-events-none'
           }
         />
       )}
@@ -43,13 +43,13 @@ export function BrandMark({ size = 'sm', glow = false, className = '' }: BrandMa
         aria-hidden="true"
         className={`relative inline-flex items-center justify-center overflow-hidden ${
           useBackdropBlur ? 'backdrop-blur-[18px]' : ''
-        } bg-gradient-to-b from-white/92 to-white/68 dark:bg-none dark:bg-[rgba(255,255,255,0.06)] border border-[#090909]/12 dark:border-[var(--glass-border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_8px_20px_-8px_rgba(9,9,9,0.16)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_-8px_rgba(0,0,0,0.75)] ${SIZE_CLASSES[size]}`}
+        } bg-[var(--glass-bg-strong,rgba(255,255,255,0.82))] dark:bg-[rgba(255,255,255,0.06)] border border-[var(--z-border-strong,rgba(174,182,195,0.52))] dark:border-[var(--glass-border)] shadow-[inset_0_1px_0_rgba(255,255,255,0.96),0_8px_20px_-8px_rgba(32,35,43,0.14)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_-8px_rgba(0,0,0,0.75)] ${SIZE_CLASSES[size]}`}
       >
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_16%,rgba(255,255,255,0.58),transparent_62%)] dark:bg-[radial-gradient(circle_at_30%_16%,rgba(255,255,255,0.16),transparent_62%)] pointer-events-none" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_16%,rgba(255,255,255,0.72),transparent_62%)] dark:bg-[radial-gradient(circle_at_30%_16%,rgba(255,255,255,0.16),transparent_62%)] pointer-events-none" />
         <svg
           viewBox="0 0 24 24"
           fill="none"
-          className={`relative text-[#141414] dark:text-[#F5F5F5] ${ICON_CLASSES[size]}`}
+          className={`relative text-[#20232B] dark:text-[#F5F5F5] ${ICON_CLASSES[size]}`}
           xmlns="http://www.w3.org/2000/svg"
         >
           <defs>

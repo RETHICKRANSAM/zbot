@@ -838,7 +838,7 @@ describe('Frontend Streaming Integration', () => {
         message_id: 'a-new-abort-1',
       });
 
-      expect(await screen.findByText('What can I help you with?')).toBeInTheDocument();
+      expect(await screen.findByText('What can I help with?')).toBeInTheDocument();
       expect(screen.queryByText(/Essay paragraph one/)).toBeNull();
       expect(screen.getByRole('button', { name: /send message/i })).toBeInTheDocument();
       assertObsidianMonochromeDom(container);
