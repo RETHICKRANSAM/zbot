@@ -1,14 +1,25 @@
 import type {
+  AccountDeleteResponse,
+  AccountExportFormat,
+  ChatEditRequest,
   ChatResponse,
   ChatStreamRequest,
   Conversation,
   ConversationDetail,
+  CreateMemoryPayload,
+  DocumentItem,
+  DocumentSearchRequest,
+  DocumentSearchResponse,
+  FeedbackItem,
+  FeedbackPayload,
   ImageAspectRatio,
   ImageEditResponse,
   ImageHistoryResponse,
   ImageRecord,
+  MemoryItem,
   PublicConfig,
   StreamCallbacks,
+  UpdateMemoryPayload,
   UpdateSettingsPayload,
   UserSettings,
   VoiceCatalogResponse,
@@ -176,12 +187,28 @@ export async function updateSettings(
   });
 }
 
+export interface ListConversationsOptions {
+  limit?: number;
+  offset?: number;
+}
+
 export async function listConversations(
   token: string,
   query?: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: ListConversationsOptions
 ): Promise<Conversation[]> {
-  const qs = query && query.trim() ? `?q=${encodeURIComponent(query.trim())}` : '';
+  const params = new URLSearchParams();
+  if (query && query.trim()) {
+    params.set('q', query.trim());
+  }
+  if (typeof options?.limit === 'number' && Number.isFinite(options.limit)) {
+    params.set('limit', String(options.limit));
+  }
+  if (typeof options?.offset === 'number' && Number.isFinite(options.offset)) {
+    params.set('offset', String(options.offset));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
   return requestJson<Conversation[]>(`/api/conversations${qs}`, { token, signal });
 }
 
@@ -315,9 +342,10 @@ async function readChunkWithIdleTimeout(
   }
 }
 
-export async function streamChat(
+async function streamSsePost<TPayload>(
+  path: string,
   token: string,
-  payload: ChatStreamRequest,
+  payload: TPayload,
   callbacks: StreamCallbacks,
   signal: AbortSignal,
   idleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS
@@ -325,7 +353,7 @@ export async function streamChat(
   let res!: Response;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      res = await fetch(`${API_BASE}/api/chat/stream`, {
+      res = await fetch(`${API_BASE}${path}`, {
         method: 'POST',
         cache: 'no-store',
         headers: {
@@ -396,6 +424,7 @@ export async function streamChat(
     if (eventName === 'meta') callbacks.onMeta(parsed);
     else if (eventName === 'retry') callbacks.onRetry(parsed);
     else if (eventName === 'search_status') callbacks.onSearchStatus?.(parsed);
+    else if (eventName === 'document_citations') callbacks.onDocumentCitations?.(parsed);
     else if (eventName === 'image_status') callbacks.onImageStatus?.(parsed);
     else if (eventName === 'delta') callbacks.onDelta(parsed);
     else if (eventName === 'done') {
@@ -441,6 +470,26 @@ export async function streamChat(
       // ignore if reader lock was already released or stream errored
     }
   }
+}
+
+export async function streamChat(
+  token: string,
+  payload: ChatStreamRequest,
+  callbacks: StreamCallbacks,
+  signal: AbortSignal,
+  idleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS
+): Promise<void> {
+  return streamSsePost('/api/chat/stream', token, payload, callbacks, signal, idleTimeoutMs);
+}
+
+export async function editChatMessageStream(
+  token: string,
+  payload: ChatEditRequest,
+  callbacks: StreamCallbacks,
+  signal: AbortSignal,
+  idleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS
+): Promise<void> {
+  return streamSsePost('/api/chat/edit', token, payload, callbacks, signal, idleTimeoutMs);
 }
 
 export async function generateImage(
@@ -635,4 +684,196 @@ export async function previewVoice(
   }
 
   return await res.blob();
+}
+
+export async function listMemories(
+  token: string,
+  options?: {
+    category?: string;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  }
+): Promise<MemoryItem[]> {
+  const params = new URLSearchParams();
+  if (options?.category && options.category.trim()) {
+    params.set('category', options.category.trim());
+  }
+  if (typeof options?.limit === 'number' && Number.isFinite(options.limit)) {
+    params.set('limit', String(options.limit));
+  }
+  if (typeof options?.offset === 'number' && Number.isFinite(options.offset)) {
+    params.set('offset', String(options.offset));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return requestJson<MemoryItem[]>(`/api/memories${qs}`, {
+    token,
+    signal: options?.signal,
+  });
+}
+
+export async function createMemory(
+  token: string,
+  payload: CreateMemoryPayload
+): Promise<MemoryItem> {
+  return requestJson<MemoryItem>('/api/memories', {
+    method: 'POST',
+    token,
+    body: JSON.stringify({
+      content: payload.content,
+      category: payload.category || 'general',
+    }),
+  });
+}
+
+export async function updateMemory(
+  token: string,
+  memoryId: string,
+  payload: UpdateMemoryPayload
+): Promise<MemoryItem> {
+  return requestJson<MemoryItem>(`/api/memories/${encodeURIComponent(memoryId)}`, {
+    method: 'PATCH',
+    token,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteMemory(token: string, memoryId: string): Promise<void> {
+  return requestJson<void>(`/api/memories/${encodeURIComponent(memoryId)}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function listDocuments(
+  token: string,
+  options?: {
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  }
+): Promise<DocumentItem[]> {
+  const params = new URLSearchParams();
+  if (typeof options?.limit === 'number' && Number.isFinite(options.limit)) {
+    params.set('limit', String(options.limit));
+  }
+  if (typeof options?.offset === 'number' && Number.isFinite(options.offset)) {
+    params.set('offset', String(options.offset));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return requestJson<DocumentItem[]>(`/api/documents${qs}`, {
+    token,
+    signal: options?.signal,
+  });
+}
+
+export async function uploadDocument(
+  token: string,
+  file: File,
+  signal?: AbortSignal
+): Promise<DocumentItem> {
+  const form = new FormData();
+  form.append('file', file, file.name);
+
+  const res = await fetch(`${API_BASE}/api/documents`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    body: form,
+    signal,
+  });
+
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+
+  return (await res.json()) as DocumentItem;
+}
+
+export async function deleteDocument(token: string, docId: string): Promise<void> {
+  return requestJson<void>(`/api/documents/${encodeURIComponent(docId)}`, {
+    method: 'DELETE',
+    token,
+  });
+}
+
+export async function searchDocuments(
+  token: string,
+  payload: DocumentSearchRequest,
+  signal?: AbortSignal
+): Promise<DocumentSearchResponse> {
+  return requestJson<DocumentSearchResponse>('/api/documents/search', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(payload),
+    signal,
+  });
+}
+
+export async function submitFeedback(
+  token: string,
+  payload: FeedbackPayload
+): Promise<FeedbackItem> {
+  return requestJson<FeedbackItem>('/api/feedback', {
+    method: 'POST',
+    token,
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function listFeedback(
+  token: string,
+  options?: {
+    message_id?: string;
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  }
+): Promise<FeedbackItem[]> {
+  const params = new URLSearchParams();
+  if (options?.message_id && options.message_id.trim()) {
+    params.set('message_id', options.message_id.trim());
+  }
+  if (typeof options?.limit === 'number' && Number.isFinite(options.limit)) {
+    params.set('limit', String(options.limit));
+  }
+  if (typeof options?.offset === 'number' && Number.isFinite(options.offset)) {
+    params.set('offset', String(options.offset));
+  }
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return requestJson<FeedbackItem[]>(`/api/feedback${qs}`, {
+    token,
+    signal: options?.signal,
+  });
+}
+
+export async function exportAccountData(
+  token: string,
+  format: AccountExportFormat = 'json',
+  signal?: AbortSignal
+): Promise<Blob> {
+  const params = new URLSearchParams({ format });
+  const res = await fetch(`${API_BASE}/api/account/export?${params.toString()}`, {
+    method: 'GET',
+    cache: 'no-store',
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+    signal,
+  });
+
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+
+  return await res.blob();
+}
+
+export async function deleteAccountData(token: string): Promise<AccountDeleteResponse> {
+  return requestJson<AccountDeleteResponse>('/api/account', {
+    method: 'DELETE',
+    token,
+    cache: 'no-store',
+  });
 }
