@@ -24,11 +24,23 @@ const ImageStudio = lazy(() =>
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
+const MemoriesModal = lazy(() =>
+  import('./components/MemoriesModal').then((m) => ({ default: m.MemoriesModal }))
+);
+const DocumentsModal = lazy(() =>
+  import('./components/DocumentsModal').then((m) => ({ default: m.DocumentsModal }))
+);
 import { hasSavedThemePreference, useTheme } from './hooks/useTheme';
 import {
   ApiError,
+  createMemory,
+  deleteAccountData,
   deleteConversation,
+  deleteDocument,
+  deleteMemory,
   downloadProtectedImage,
+  editChatMessageStream,
+  exportAccountData,
   fetchPublicConfig,
   fetchSettings,
   fetchVoiceCatalog,
@@ -36,22 +48,33 @@ import {
   generateImage,
   getConversationDetail,
   listConversations,
+  listDocuments,
+  listFeedback,
+  listMemories,
   previewVoice,
   renameConversation,
   stopChatStream,
   streamChat,
+  submitFeedback,
   synthesizeVoice,
   synthesizeVoiceStream,
   transcribeVoice,
+  updateMemory,
   updateSettings,
+  uploadDocument,
 } from './lib/api';
+import { downloadConversationMarkdown } from './lib/exportMarkdown';
 import { detectImageGenerationIntent } from './lib/imageIntent';
 import { supabase } from './lib/supabase';
 import type {
+  AccountExportFormat,
   ChatMessage,
   Conversation,
+  DocumentItem,
   FeatureFlags,
+  FeedbackRating,
   ImageRecord,
+  MemoryItem,
   PublicConfig,
   ThemeMode,
   UpdateSettingsPayload,
@@ -66,6 +89,7 @@ import type {
 } from './types/api';
 
 const MAX_VOICE_CACHE_ENTRIES = 25;
+const CONVERSATIONS_PAGE_SIZE = 50;
 
 function resolveTtsLanguageCode(pref?: VoiceLanguagePreference | null): string | undefined {
   if (pref === 'english') return 'en';
@@ -89,7 +113,10 @@ function buildVoiceCacheKey(
   content: string,
   voiceId?: string | null,
   speed?: number | null,
-  voiceLanguage?: VoiceLanguagePreference | null
+  voiceLanguage?: VoiceLanguagePreference | null,
+  stability?: number | null,
+  similarityBoost?: number | null,
+  style?: number | null
 ): string {
   return JSON.stringify([
     messageId,
@@ -97,6 +124,9 @@ function buildVoiceCacheKey(
     voiceId || '',
     typeof speed === 'number' ? speed : '',
     voiceLanguage || '',
+    typeof stability === 'number' ? stability : '',
+    typeof similarityBoost === 'number' ? similarityBoost : '',
+    typeof style === 'number' ? style : '',
   ]);
 }
 
@@ -256,8 +286,27 @@ export function App() {
   // Conversations list state
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [convsLoading, setConvsLoading] = useState(false);
+  const [loadingMoreConvs, setLoadingMoreConvs] = useState(false);
+  const [hasMoreConvs, setHasMoreConvs] = useState(false);
   const [convsError, setConvsError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Memories & Documents modal state
+  const [memoriesOpen, setMemoriesOpen] = useState(false);
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [memoriesLoading, setMemoriesLoading] = useState(false);
+  const [memoriesError, setMemoriesError] = useState<string | null>(null);
+
+  const [documentsOpen, setDocumentsOpen] = useState(false);
+  const [documents, setDocuments] = useState<DocumentItem[]>([]);
+  const [documentsLoading, setDocumentsLoading] = useState(false);
+  const [documentsError, setDocumentsError] = useState<string | null>(null);
+
+  // Feedback state
+  const [feedbackByMessageId, setFeedbackByMessageId] = useState<Record<string, FeedbackRating>>({});
+
+  // Search input ref for Ctrl/Cmd+K shortcut
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   // Active chat state
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
@@ -287,7 +336,15 @@ export function App() {
   const convDetailAbortRef = useRef<AbortController | null>(null);
   const handlingExpiredRef = useRef(false);
   const lastRefreshAttemptRef = useRef(0);
+  const conversationsCountRef = useRef(0);
+  const userSettingsRef = useRef<UserSettings | null>(null);
+  const publicConfigRef = useRef<PublicConfig | null>(null);
+  const handlePlayVoiceRef = useRef<((message: ChatMessage) => Promise<void>) | null>(null);
+  const handleStopRef = useRef<(() => Promise<void>) | null>(null);
   activeConversationIdRef.current = activeConversationId;
+  conversationsCountRef.current = conversations.length;
+  userSettingsRef.current = userSettings;
+  publicConfigRef.current = publicConfig;
 
   // Voice playback state (single active session)
   const [voicePlayback, setVoicePlayback] = useState<VoicePlaybackState>({
@@ -535,9 +592,18 @@ export function App() {
         setPendingVoiceMeta(null);
         setVoiceCatalog(undefined);
         setConversations([]);
+        setHasMoreConvs(false);
+        setLoadingMoreConvs(false);
         setActiveConversationId(null);
         setMessages([]);
         setUserSettings(null);
+        setMemories([]);
+        setMemoriesOpen(false);
+        setMemoriesError(null);
+        setDocuments([]);
+        setDocumentsOpen(false);
+        setDocumentsError(null);
+        setFeedbackByMessageId({});
       }
     });
 
@@ -627,22 +693,46 @@ export function App() {
     return () => controller.abort();
   }, [settingsOpen, token, publicConfig, voiceCatalog]);
 
-  // 4. Load conversations (with debounced search)
+  // 4. Load conversations (with debounced search and pagination)
   const loadConversations = useCallback(
-    async (q?: string) => {
+    async (q?: string, options?: { append?: boolean }) => {
       if (!token) return;
+      const append = Boolean(options?.append);
+      const offset = append ? conversationsCountRef.current : 0;
       const requestSeq = ++convsRequestSeqRef.current;
       convsAbortRef.current?.abort();
       const controller = new AbortController();
       convsAbortRef.current = controller;
-      setConvsLoading(true);
+      if (append) {
+        setLoadingMoreConvs(true);
+      } else {
+        setConvsLoading(true);
+      }
       setConvsError(null);
       try {
-        const list = await listConversations(token, q, controller.signal);
+        const list = await listConversations(token, q, controller.signal, {
+          limit: CONVERSATIONS_PAGE_SIZE,
+          offset,
+        });
         if (controller.signal.aborted || convsRequestSeqRef.current !== requestSeq) {
           return;
         }
-        setConversations(list);
+        setHasMoreConvs(list.length >= CONVERSATIONS_PAGE_SIZE);
+        if (append) {
+          setConversations((prev) => {
+            const seen = new Set(prev.map((c) => c.id));
+            const next = [...prev];
+            for (const item of list) {
+              if (!seen.has(item.id)) {
+                seen.add(item.id);
+                next.push(item);
+              }
+            }
+            return next;
+          });
+        } else {
+          setConversations(list);
+        }
       } catch (err) {
         if (
           controller.signal.aborted ||
@@ -662,11 +752,60 @@ export function App() {
         }
         if (convsRequestSeqRef.current === requestSeq) {
           setConvsLoading(false);
+          setLoadingMoreConvs(false);
         }
       }
     },
     [token, handleExpiredSession]
   );
+
+  const loadMemories = useCallback(async () => {
+    if (!token) return;
+    setMemoriesLoading(true);
+    setMemoriesError(null);
+    try {
+      const items = await listMemories(token, { limit: 100, offset: 0 });
+      setMemories(items);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        void handleExpiredSession();
+        return;
+      }
+      setMemoriesError(formatNetworkError(err, 'Failed to load memories.'));
+    } finally {
+      setMemoriesLoading(false);
+    }
+  }, [token, handleExpiredSession]);
+
+  const loadDocuments = useCallback(async () => {
+    if (!token) return;
+    setDocumentsLoading(true);
+    setDocumentsError(null);
+    try {
+      const items = await listDocuments(token, { limit: 100, offset: 0 });
+      setDocuments(items);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        void handleExpiredSession();
+        return;
+      }
+      setDocumentsError(formatNetworkError(err, 'Failed to load documents.'));
+    } finally {
+      setDocumentsLoading(false);
+    }
+  }, [token, handleExpiredSession]);
+
+  useEffect(() => {
+    if (memoriesOpen && token) {
+      void loadMemories();
+    }
+  }, [memoriesOpen, token, loadMemories]);
+
+  useEffect(() => {
+    if (documentsOpen && token) {
+      void loadDocuments();
+    }
+  }, [documentsOpen, token, loadDocuments]);
 
   useEffect(() => {
     if (!token) return;
@@ -729,6 +868,31 @@ export function App() {
           return;
         }
         setMessages(normalizeLoadedMessages(detail.messages, activeStreamRef.current?.messageId));
+        setFeedbackByMessageId({});
+        const currentFeatures =
+          userSettingsRef.current?.features || publicConfigRef.current?.features || DEFAULT_FEATURES;
+        if (currentFeatures.feedback && detail.messages.length > 0) {
+          void listFeedback(token, { limit: 100, signal: controller.signal })
+            .then((items) => {
+              if (
+                controller.signal.aborted ||
+                activeConversationIdRef.current !== conversationId
+              ) {
+                return;
+              }
+              const msgIds = new Set(detail.messages.map((m) => m.id));
+              const nextMap: Record<string, FeedbackRating> = {};
+              for (const item of items) {
+                if (msgIds.has(item.message_id) && (item.rating === 1 || item.rating === -1)) {
+                  nextMap[item.message_id] = item.rating;
+                }
+              }
+              setFeedbackByMessageId(nextMap);
+            })
+            .catch(() => {
+              // Non-fatal: feedback ratings simply start blank if endpoint unavailable
+            });
+        }
       } catch (err) {
         if (
           controller.signal.aborted ||
@@ -767,6 +931,7 @@ export function App() {
     setPendingVoiceMeta(null);
     setActiveConversationId(null);
     setMessages([]);
+    setFeedbackByMessageId({});
     setChatError(null);
     setBannerError(null);
     setRetryNotice(null);
@@ -1074,6 +1239,9 @@ export function App() {
       const voiceId = userSettings?.voice_id;
       const voiceSpeed = userSettings?.voice_speed;
       const voiceLanguage = userSettings?.voice_language;
+      const voiceStability = userSettings?.voice_stability;
+      const voiceSimilarityBoost = userSettings?.voice_similarity_boost;
+      const voiceStyle = userSettings?.voice_style;
       const languageCode = resolveTtsLanguageCode(voiceLanguage);
 
       const ttsPayload: VoiceSynthesizePayload = {
@@ -1082,6 +1250,11 @@ export function App() {
         ...(typeof voiceSpeed === 'number' ? { speed: voiceSpeed } : {}),
         ...(voiceLanguage ? { voice_language: voiceLanguage } : {}),
         ...(languageCode ? { language_code: languageCode } : {}),
+        ...(typeof voiceStability === 'number' ? { stability: voiceStability } : {}),
+        ...(typeof voiceSimilarityBoost === 'number'
+          ? { similarity_boost: voiceSimilarityBoost }
+          : {}),
+        ...(typeof voiceStyle === 'number' ? { style: voiceStyle } : {}),
       };
 
       const cacheKey = buildVoiceCacheKey(
@@ -1089,7 +1262,10 @@ export function App() {
         message.content,
         voiceId,
         voiceSpeed,
-        voiceLanguage
+        voiceLanguage,
+        voiceStability,
+        voiceSimilarityBoost,
+        voiceStyle
       );
 
       try {
@@ -1292,6 +1468,9 @@ export function App() {
       userSettings?.voice_id,
       userSettings?.voice_speed,
       userSettings?.voice_language,
+      userSettings?.voice_stability,
+      userSettings?.voice_similarity_boost,
+      userSettings?.voice_style,
       handleExpiredSession,
       stopPreviewVoice,
       stopAndCleanupVoice,
@@ -1300,6 +1479,8 @@ export function App() {
       playAudioBlob,
     ]
   );
+
+  handlePlayVoiceRef.current = handlePlayVoice;
 
   const handlePauseVoice = useCallback(() => {
     if (usingBrowserSpeechRef.current && typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -1469,6 +1650,505 @@ export function App() {
   const handleResumeMessageVoice = useCallback(() => {
     void handleResumeVoice();
   }, [handleResumeVoice]);
+
+  const handleAddMemory = useCallback(
+    async (content: string, category?: string) => {
+      if (!token) return;
+      try {
+        const created = await createMemory(token, { content, category });
+        setMemories((prev) => [created, ...prev]);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+        }
+        throw err;
+      }
+    },
+    [token, handleExpiredSession]
+  );
+
+  const handleUpdateMemory = useCallback(
+    async (id: string, content: string, category?: string) => {
+      if (!token) return;
+      try {
+        const updated = await updateMemory(token, id, { content, category });
+        setMemories((prev) => prev.map((item) => (item.id === id ? updated : item)));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+        }
+        throw err;
+      }
+    },
+    [token, handleExpiredSession]
+  );
+
+  const handleDeleteMemory = useCallback(
+    async (id: string) => {
+      if (!token) return;
+      try {
+        await deleteMemory(token, id);
+        setMemories((prev) => prev.filter((item) => item.id !== id));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+        }
+        throw err;
+      }
+    },
+    [token, handleExpiredSession]
+  );
+
+  const handleToggleMemoryEnabled = useCallback(
+    async (enabled: boolean) => {
+      if (!token) return;
+      try {
+        const updated = await updateSettings(token, { memory_enabled: enabled });
+        setUserSettings(updated);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+        }
+        throw err;
+      }
+    },
+    [token, handleExpiredSession]
+  );
+
+  const handleUploadDocument = useCallback(
+    async (file: File) => {
+      if (!token) return;
+      try {
+        const created = await uploadDocument(token, file);
+        setDocuments((prev) => [created, ...prev.filter((d) => d.id !== created.id)]);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+        }
+        throw err;
+      }
+    },
+    [token, handleExpiredSession]
+  );
+
+  const handleDeleteDocument = useCallback(
+    async (id: string) => {
+      if (!token) return;
+      try {
+        await deleteDocument(token, id);
+        setDocuments((prev) => prev.filter((doc) => doc.id !== id));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+        }
+        throw err;
+      }
+    },
+    [token, handleExpiredSession]
+  );
+
+  const handleSubmitFeedback = useCallback(
+    async (messageId: string, rating: FeedbackRating) => {
+      if (!token) return;
+      const previous = feedbackByMessageId[messageId];
+      setFeedbackByMessageId((prev) => ({ ...prev, [messageId]: rating }));
+      try {
+        await submitFeedback(token, { message_id: messageId, rating });
+      } catch (err) {
+        setFeedbackByMessageId((prev) => {
+          const next = { ...prev };
+          if (previous !== undefined) {
+            next[messageId] = previous;
+          } else {
+            delete next[messageId];
+          }
+          return next;
+        });
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+          return;
+        }
+        setBannerError(formatNetworkError(err, 'Failed to save feedback.'));
+      }
+    },
+    [token, feedbackByMessageId, handleExpiredSession]
+  );
+
+  const handleExportActiveConversation = useCallback(() => {
+    const conv = conversations.find((c) => c.id === activeConversationId);
+    if (!conv || messages.length === 0) return;
+    downloadConversationMarkdown(conv, messages);
+  }, [conversations, activeConversationId, messages]);
+
+  const handleExportAccountData = useCallback(
+    async (format: AccountExportFormat) => {
+      if (!token) return;
+      try {
+        const blob = await exportAccountData(token, format);
+        const ext = format === 'markdown' ? 'md' : 'json';
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `z-chatbot-account-export.${ext}`;
+        anchor.rel = 'noopener noreferrer';
+        anchor.style.display = 'none';
+        document.body.appendChild(anchor);
+        try {
+          anchor.click();
+        } finally {
+          anchor.remove();
+          URL.revokeObjectURL(url);
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          void handleExpiredSession();
+        }
+        throw err;
+      }
+    },
+    [token, handleExpiredSession]
+  );
+
+  const handleDeleteAccount = useCallback(async () => {
+    if (!token) return;
+    try {
+      await deleteAccountData(token);
+      setSettingsOpen(false);
+      await handleSignOut();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        void handleExpiredSession();
+      }
+      throw err;
+    }
+  }, [token, handleExpiredSession]);
+
+  const maybeAutoSpeakNewMessage = useCallback((message: ChatMessage) => {
+    const latestSettings = userSettingsRef.current;
+    const latestFeatures = latestSettings?.features || publicConfigRef.current?.features || DEFAULT_FEATURES;
+    if (
+      latestFeatures.voice &&
+      (latestSettings?.voice_enabled ?? true) &&
+      latestSettings?.auto_speak === true &&
+      message.status === 'completed' &&
+      message.content.trim()
+    ) {
+      void handlePlayVoiceRef.current?.(message);
+    }
+  }, []);
+
+  const handleSaveEditMessage = useCallback(
+    async (messageId: string, newContent: string) => {
+      if (!token || !activeConversationId || isStreaming || abortControllerRef.current) return;
+      const trimmed = newContent.trim();
+      if (!trimmed) return;
+
+      const targetIndex = messages.findIndex((m) => m.id === messageId && m.role === 'user');
+      if (targetIndex < 0) return;
+
+      setBannerError(null);
+      setRetryNotice(null);
+      setChatError(null);
+      stopAndCleanupVoice(true);
+
+      const stamp = `${Date.now()}-${++tempIdCounterRef.current}`;
+      const tempAssistantId = `temp-assistant-edit-${stamp}`;
+      const nowIso = new Date().toISOString();
+      let currentAssistantId = tempAssistantId;
+      const currentConvIdSnapshot = activeConversationId;
+
+      setMessages((prev) => {
+        const idx = prev.findIndex((m) => m.id === messageId);
+        if (idx < 0) return prev;
+        const editedMsg: ChatMessage = {
+          ...prev[idx],
+          content: trimmed,
+          updated_at: nowIso,
+        };
+        return [
+          ...prev.slice(0, idx),
+          editedMsg,
+          {
+            id: tempAssistantId,
+            conversation_id: currentConvIdSnapshot,
+            user_id: session?.user.id || '',
+            role: 'assistant',
+            content: '',
+            status: 'streaming',
+            model: userSettingsRef.current?.model || null,
+            metadata: {},
+            created_at: nowIso,
+            updated_at: nowIso,
+          },
+        ];
+      });
+
+      const myStreamSeq = ++streamSeqRef.current;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      activeStreamRef.current = null;
+      setIsStreaming(true);
+
+      let bufferedDelta = '';
+      let sawTerminalCallback = false;
+
+      const flushBufferedDelta = () => {
+        if (!bufferedDelta || streamSeqRef.current !== myStreamSeq) return;
+        const chunk = bufferedDelta;
+        bufferedDelta = '';
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === currentAssistantId ? { ...m, content: m.content + chunk } : m
+          )
+        );
+      };
+
+      try {
+        await editChatMessageStream(
+          token,
+          {
+            conversation_id: currentConvIdSnapshot,
+            message_id: messageId,
+            content: trimmed,
+            web_search:
+              (userSettingsRef.current?.features || publicConfigRef.current?.features || DEFAULT_FEATURES)
+                .web_search
+                ? webSearchEnabled
+                : undefined,
+          },
+          {
+            onMeta: ({ conversation, user_message, assistant_message }) => {
+              if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+              currentAssistantId = assistant_message.id;
+              activeStreamRef.current = {
+                conversationId: conversation.id,
+                messageId: assistant_message.id,
+              };
+              setMessages((prev) =>
+                prev.map((m) => {
+                  if (m.id === messageId && user_message) return user_message;
+                  if (m.id === tempAssistantId) return assistant_message;
+                  return m;
+                })
+              );
+            },
+            onRetry: ({ attempt, max_attempts, reason, model }) => {
+              if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+              if (reason === 'model_fallback' && model) {
+                setRetryNotice(`Switching to fast model ${model}...`);
+                return;
+              }
+              setRetryNotice(`Rate limited — retrying (${attempt}/${max_attempts})...`);
+            },
+            onSearchStatus: ({ status, message, queries, sources }) => {
+              if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === currentAssistantId
+                    ? {
+                        ...m,
+                        metadata: {
+                          ...m.metadata,
+                          web_search: {
+                            status,
+                            queries: queries ?? m.metadata?.web_search?.queries,
+                            sources: sources ?? m.metadata?.web_search?.sources,
+                            error:
+                              status === 'unavailable' || status === 'quota_exhausted'
+                                ? message
+                                : undefined,
+                          },
+                        },
+                      }
+                    : m
+                )
+              );
+            },
+            onDocumentCitations: ({ citations }) => {
+              if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === currentAssistantId
+                    ? {
+                        ...m,
+                        metadata: {
+                          ...m.metadata,
+                          document_citations: citations,
+                        },
+                      }
+                    : m
+                )
+              );
+            },
+            onDelta: ({ text }) => {
+              if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+              if (!text) return;
+              setRetryNotice(null);
+              bufferedDelta += text;
+              flushBufferedDelta();
+            },
+            onDone: ({ message }) => {
+              if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+              sawTerminalCallback = true;
+              flushBufferedDelta();
+              setRetryNotice(null);
+              setMessages((prev) =>
+                prev.map((m) => (m.id === currentAssistantId ? message : m))
+              );
+              maybeAutoSpeakNewMessage(message);
+              void loadConversations(searchQuery);
+            },
+            onError: ({ message, partial_content }) => {
+              if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+              sawTerminalCallback = true;
+              flushBufferedDelta();
+              setRetryNotice(null);
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === currentAssistantId
+                    ? {
+                        ...m,
+                        content: partial_content || m.content,
+                        status: 'error',
+                        metadata: { ...m.metadata, error_message: message },
+                      }
+                    : m
+                )
+              );
+            },
+          },
+          controller.signal
+        );
+
+        flushBufferedDelta();
+        if (streamSeqRef.current !== myStreamSeq) return;
+        if (controller.signal.aborted) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === currentAssistantId && m.status === 'streaming'
+                ? { ...m, status: 'stopped' }
+                : m
+            )
+          );
+        } else if (!sawTerminalCallback) {
+          const incompleteMsg =
+            'Response stream ended unexpectedly before completion. Click Retry to continue.';
+          setBannerError(incompleteMsg);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === currentAssistantId && m.status === 'streaming'
+                ? {
+                    ...m,
+                    status: 'error',
+                    metadata: { ...m.metadata, error_message: incompleteMsg },
+                  }
+                : m
+            )
+          );
+        }
+      } catch (err) {
+        flushBufferedDelta();
+        if (streamSeqRef.current !== myStreamSeq) return;
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === currentAssistantId && m.status === 'streaming'
+                ? { ...m, status: 'stopped' }
+                : m
+            )
+          );
+        } else {
+          const msgText = formatNetworkError(err, 'Failed to edit message.');
+          setBannerError(msgText);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === currentAssistantId
+                ? {
+                    ...m,
+                    status: 'error',
+                    metadata: { ...m.metadata, error_message: msgText },
+                  }
+                : m
+            )
+          );
+          if (err instanceof ApiError && err.status === 401) {
+            void handleExpiredSession();
+          }
+        }
+      } finally {
+        if (abortControllerRef.current === controller) {
+          setIsStreaming(false);
+          setRetryNotice(null);
+          abortControllerRef.current = null;
+          activeStreamRef.current = null;
+        }
+      }
+    },
+    [
+      token,
+      activeConversationId,
+      isStreaming,
+      messages,
+      session?.user.id,
+      webSearchEnabled,
+      searchQuery,
+      loadConversations,
+      handleExpiredSession,
+      stopAndCleanupVoice,
+      maybeAutoSpeakNewMessage,
+    ]
+  );
+
+  // Global keyboard shortcuts: Ctrl/Cmd+K focus search, Alt+N new chat, Ctrl/Cmd+, settings, Esc stop stream
+  useEffect(() => {
+    if (!session) return;
+
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+          setMobileSidebarOpen(true);
+        } else {
+          setDesktopSidebarOpen(true);
+        }
+        requestAnimationFrame(() => {
+          searchInputRef.current?.focus();
+        });
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setWorkspaceMode('chat');
+        handleNewChat();
+        return;
+      }
+
+      if (mod && !e.shiftKey && !e.altKey && e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen(true);
+        return;
+      }
+
+      if (
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        !settingsOpen &&
+        !memoriesOpen &&
+        !documentsOpen &&
+        !mobileSidebarOpen &&
+        isStreaming
+      ) {
+        e.preventDefault();
+        void handleStopRef.current?.();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [session, settingsOpen, memoriesOpen, documentsOpen, mobileSidebarOpen, isStreaming, handleNewChat]);
 
   const handleDownloadChatImage = async (image: ImageRecord) => {
     if (!token) return;
@@ -1916,6 +2596,22 @@ export function App() {
               )
             );
           },
+          onDocumentCitations: ({ citations }) => {
+            if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === currentAssistantId
+                  ? {
+                      ...m,
+                      metadata: {
+                        ...m.metadata,
+                        document_citations: citations,
+                      },
+                    }
+                  : m
+              )
+            );
+          },
           onImageStatus: ({ status, image }) => {
             if (controller.signal.aborted || streamSeqRef.current !== myStreamSeq) return;
             setMessages((prev) =>
@@ -1987,6 +2683,7 @@ export function App() {
             setMessages((prev) =>
               prev.map((m) => (m.id === currentAssistantId ? message : m))
             );
+            maybeAutoSpeakNewMessage(message);
             void loadConversations(searchQuery);
           },
           onError: ({ message, partial_content }) => {
@@ -2114,6 +2811,7 @@ export function App() {
       }
     }
   };
+  handleStopRef.current = handleStop;
 
   if (authLoading) {
     return (
@@ -2189,6 +2887,15 @@ export function App() {
         imageGenerationEnabled={imageGenerationEnabled}
         workspaceMode={workspaceMode}
         onSelectWorkspaceMode={setWorkspaceMode}
+        features={features}
+        hasMoreConversations={hasMoreConvs}
+        loadingMoreConversations={loadingMoreConvs}
+        onLoadMoreConversations={() => void loadConversations(searchQuery, { append: true })}
+        onOpenMemories={() => setMemoriesOpen(true)}
+        onOpenDocuments={() => setDocumentsOpen(true)}
+        canExportActiveConversation={Boolean(activeConversation && messages.length > 0)}
+        onExportActiveConversation={handleExportActiveConversation}
+        searchInputRef={searchInputRef}
       />
 
       <div className="relative flex-1 flex flex-col min-w-0 h-full overflow-hidden">
@@ -2371,8 +3078,12 @@ export function App() {
                 onSelectPrompt={handleSelectStarterPrompt}
                 onRegenerate={handleRegenerateMessage}
                 onEditMessage={handleEditMessage}
+                onSaveEditMessage={handleSaveEditMessage}
                 onEditImage={handleEditChatImage}
                 onDownloadImage={handleDownloadMessageImage}
+                feedbackEnabled={features.feedback}
+                feedbackByMessageId={feedbackByMessageId}
+                onSubmitFeedback={handleSubmitFeedback}
                 voiceEnabled={features.voice && (userSettings?.voice_enabled ?? true)}
                 voicePlayback={voicePlayback}
                 onPlayVoice={handlePlayMessageVoice}
@@ -2400,6 +3111,7 @@ export function App() {
                 models={availableModels}
                 selectedModel={activeModelLabel}
                 onSelectModel={(m) => void handleModelSelect(m)}
+                voiceLanguage={userSettings?.voice_language}
                 onTranscribeVoice={handleTranscribeVoice}
                 onVoiceTranscribed={setPendingVoiceMeta}
               />
@@ -2428,6 +3140,39 @@ export function App() {
             voicePreviewError={voicePreviewError}
             onPreviewVoice={handlePreviewVoice}
             onStopPreviewVoice={() => stopPreviewVoice(true)}
+            userEmail={session.user.email ?? null}
+            avatarUrl={userSettings?.avatar_url ?? oauthAvatar ?? null}
+            onOpenMemories={() => setMemoriesOpen(true)}
+            onExportAccountData={handleExportAccountData}
+            onDeleteAccount={handleDeleteAccount}
+            onSignOut={() => void handleSignOut()}
+          />
+        )}
+        {memoriesOpen && (
+          <MemoriesModal
+            isOpen={memoriesOpen}
+            onClose={() => setMemoriesOpen(false)}
+            memories={memories}
+            loading={memoriesLoading}
+            error={memoriesError}
+            memoryEnabled={userSettings?.memory_enabled ?? true}
+            onToggleEnabled={handleToggleMemoryEnabled}
+            onRetryLoad={() => void loadMemories()}
+            onAddMemory={handleAddMemory}
+            onUpdateMemory={handleUpdateMemory}
+            onDeleteMemory={handleDeleteMemory}
+          />
+        )}
+        {documentsOpen && (
+          <DocumentsModal
+            isOpen={documentsOpen}
+            onClose={() => setDocumentsOpen(false)}
+            documents={documents}
+            loading={documentsLoading}
+            error={documentsError}
+            onRetryLoad={() => void loadDocuments()}
+            onUploadDocument={handleUploadDocument}
+            onDeleteDocument={handleDeleteDocument}
           />
         )}
       </Suspense>

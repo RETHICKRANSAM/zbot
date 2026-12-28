@@ -18,9 +18,18 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import type { FeatureFlags, VoiceTranscribeResponse } from '../types/api';
+import type {
+  FeatureFlags,
+  VoiceLanguagePreference,
+  VoiceTranscribeResponse,
+} from '../types/api';
+import {
+  createSpeechRecognizer,
+  isSpeechRecognitionSupported,
+  type SpeechRecognitionController,
+} from '../lib/speechRecognition';
 
-type VoiceCaptureState = 'idle' | 'requesting' | 'recording' | 'transcribing';
+type VoiceCaptureState = 'idle' | 'requesting' | 'recording' | 'transcribing' | 'dictating';
 
 function formatDetectedVoiceLabel(res: VoiceTranscribeResponse): string | null {
   const style = (res.detected_style || '').trim().toLowerCase();
@@ -137,6 +146,7 @@ interface ComposerProps {
   models?: string[];
   selectedModel?: string;
   onSelectModel?: (model: string) => void;
+  voiceLanguage?: VoiceLanguagePreference;
   onTranscribeVoice?: (
     audioBlob: Blob,
     filename: string,
@@ -159,6 +169,7 @@ export function Composer({
   models,
   selectedModel,
   onSelectModel,
+  voiceLanguage,
   onTranscribeVoice,
   onVoiceTranscribed,
 }: ComposerProps) {
@@ -175,6 +186,8 @@ export function Composer({
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const [detectedVoiceLabel, setDetectedVoiceLabel] = useState<string | null>(null);
+  const [interimTranscript, setInterimTranscript] = useState('');
+  const speechRecognizerRef = useRef<SpeechRecognitionController | null>(null);
 
   const mountedRef = useRef(true);
   const valueRef = useRef(value);
@@ -242,6 +255,10 @@ export function Composer({
     clearRecordingTimer();
     transcribeAbortRef.current?.abort();
     transcribeAbortRef.current = null;
+    if (speechRecognizerRef.current) {
+      speechRecognizerRef.current.cleanup();
+      speechRecognizerRef.current = null;
+    }
 
     const recorder = mediaRecorderRef.current;
     mediaRecorderRef.current = null;
@@ -350,8 +367,13 @@ export function Composer({
       setRecordingSeconds(0);
       setVoiceError(null);
       setDetectedVoiceLabel(null);
+      setInterimTranscript('');
     }
   }, [features.voice, cleanupVoiceResources]);
+
+  useEffect(() => {
+    speechRecognizerRef.current?.setLanguage(voiceLanguage);
+  }, [voiceLanguage]);
 
   useEffect(() => {
     if (!value.trim() && detectedVoiceLabel) {
@@ -460,6 +482,91 @@ export function Composer({
     }
   };
 
+  const handleStopBrowserDictation = () => {
+    if (speechRecognizerRef.current) {
+      speechRecognizerRef.current.stop();
+    } else {
+      setVoiceState('idle');
+      setInterimTranscript('');
+    }
+  };
+
+  const handleCancelBrowserDictation = () => {
+    if (speechRecognizerRef.current) {
+      speechRecognizerRef.current.cleanup();
+      speechRecognizerRef.current = null;
+    }
+    setInterimTranscript('');
+    setVoiceState('idle');
+  };
+
+  const handleStartBrowserDictation = () => {
+    if (!features.voice || isStreaming || disabled || voiceState !== 'idle') return;
+    if (!isSpeechRecognitionSupported()) {
+      setVoiceError('Browser speech recognition is not supported in this browser.');
+      return;
+    }
+
+    setVoiceError(null);
+    setInterimTranscript('');
+
+    const controller = createSpeechRecognizer({
+      language: voiceLanguage,
+      continuous: true,
+      interimResults: true,
+      onStart: () => {
+        if (!mountedRef.current) return;
+        setVoiceState('dictating');
+      },
+      onInterim: (transcript) => {
+        if (!mountedRef.current) return;
+        setInterimTranscript(transcript);
+      },
+      onFinal: (transcript) => {
+        if (!mountedRef.current) return;
+        const cleaned = transcript.trim();
+        setInterimTranscript('');
+        if (!cleaned) return;
+        const currentDraft = valueRef.current;
+        const nextDraft = !currentDraft
+          ? cleaned
+          : currentDraft.endsWith(' ') || currentDraft.endsWith('\n')
+          ? `${currentDraft}${cleaned}`
+          : currentDraft.trim().length === 0
+          ? cleaned
+          : `${currentDraft} ${cleaned}`;
+        onChangeRef.current(nextDraft);
+        textareaRef.current?.focus();
+      },
+      onError: (message, code) => {
+        if (!mountedRef.current) return;
+        if (code !== 'aborted') {
+          setVoiceError(message);
+        }
+        setInterimTranscript('');
+        setVoiceState('idle');
+        if (speechRecognizerRef.current === controller) {
+          speechRecognizerRef.current = null;
+        }
+      },
+      onEnd: () => {
+        if (!mountedRef.current) return;
+        setInterimTranscript('');
+        setVoiceState('idle');
+        if (speechRecognizerRef.current === controller) {
+          speechRecognizerRef.current = null;
+        }
+      },
+    });
+
+    speechRecognizerRef.current = controller;
+    const started = controller.start();
+    if (!started) {
+      speechRecognizerRef.current = null;
+      setVoiceState('idle');
+    }
+  };
+
   const handleContainerKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'Escape') return;
     if (isStreaming) {
@@ -475,6 +582,11 @@ export function Composer({
     if (voiceState === 'transcribing') {
       e.preventDefault();
       handleCancelTranscription();
+      return;
+    }
+    if (voiceState === 'dictating') {
+      e.preventDefault();
+      handleCancelBrowserDictation();
     }
   };
 
@@ -533,12 +645,17 @@ export function Composer({
     if (!features.voice || isStreaming || disabled || voiceState !== 'idle') return;
     setVoiceError(null);
 
-    if (
+    const mediaRecorderUnavailable =
       typeof navigator === 'undefined' ||
       !navigator.mediaDevices ||
       typeof navigator.mediaDevices.getUserMedia !== 'function' ||
-      typeof MediaRecorder === 'undefined'
-    ) {
+      typeof MediaRecorder === 'undefined';
+
+    if (mediaRecorderUnavailable) {
+      if (isSpeechRecognitionSupported()) {
+        handleStartBrowserDictation();
+        return;
+      }
       setVoiceError(
         'Voice recording is not supported in this browser. Use a recent browser (Chrome, Edge, Firefox, or Safari) over HTTPS.'
       );
@@ -805,20 +922,78 @@ export function Composer({
           {features.voice && voiceError && (
             <div
               role="alert"
-              className="mb-2 rounded-xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg-hover))] px-3 py-2 text-xs text-[var(--text-primary)] flex items-start justify-between gap-2"
+              className="mb-2 rounded-xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg-hover))] px-3 py-2 text-xs text-[var(--text-primary)] flex flex-wrap items-start justify-between gap-2"
             >
-              <div className="flex items-start gap-2 min-w-0">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
                 <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--z-highlight)]" />
                 <span className="leading-relaxed break-words">{voiceError}</span>
               </div>
-              <button
-                type="button"
-                onClick={() => setVoiceError(null)}
-                aria-label="Dismiss voice error"
-                className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isSpeechRecognitionSupported() && voiceState === 'idle' && (
+                  <button
+                    type="button"
+                    onClick={handleStartBrowserDictation}
+                    className="inline-flex items-center gap-1 min-h-[26px] px-2.5 py-0.5 rounded-full bg-[var(--z-code-bg)] border border-[var(--z-border)] hover:border-[var(--z-border-strong)] hover:bg-[var(--glass-bg-hover)] text-[var(--text-primary)] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  >
+                    <Mic className="w-3 h-3 text-[var(--z-accent)]" />
+                    <span>Use browser dictation</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setVoiceError(null)}
+                  aria-label="Dismiss voice error"
+                  className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {features.voice && voiceState === 'dictating' && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-2 rounded-xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg))] px-3 py-2 flex flex-wrap items-center justify-between gap-2"
+            >
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 rounded-full bg-[var(--z-highlight)] animate-pulse motion-reduce:animate-none shrink-0"
+                />
+                <span className="text-xs font-medium text-[var(--text-primary)] shrink-0">
+                  Listening
+                </span>
+                {interimTranscript && (
+                  <span
+                    aria-label="Live transcript"
+                    className="text-xs italic text-[var(--text-secondary)] truncate"
+                  >
+                    {interimTranscript}
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 ml-auto shrink-0">
+                <button
+                  type="button"
+                  onClick={handleCancelBrowserDictation}
+                  aria-label="Cancel dictation"
+                  className="inline-flex items-center gap-1 min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  <span>Cancel</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStopBrowserDictation}
+                  aria-label="Stop dictation"
+                  className="inline-flex items-center gap-1.5 min-h-[30px] px-3 py-1 rounded-full bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] text-xs font-semibold shadow-sm transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Stop</span>
+                </button>
+              </div>
             </div>
           )}
 

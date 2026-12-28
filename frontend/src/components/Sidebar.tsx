@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import {
   AlertCircle,
+  Brain,
   Check,
+  Download,
+  FileText,
   Image as ImageIcon,
+  Loader2,
   LogOut,
   MessageSquare,
   Moon,
@@ -16,7 +20,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { Conversation } from '../types/api';
+import type { Conversation, FeatureFlags } from '../types/api';
 import { BrandMark } from './BrandMark';
 
 interface SidebarProps {
@@ -45,6 +49,15 @@ interface SidebarProps {
   imageGenerationEnabled?: boolean;
   workspaceMode?: 'chat' | 'images';
   onSelectWorkspaceMode?: (mode: 'chat' | 'images') => void;
+  features?: Partial<FeatureFlags>;
+  hasMoreConversations?: boolean;
+  loadingMoreConversations?: boolean;
+  onLoadMoreConversations?: () => void;
+  onOpenMemories?: () => void;
+  onOpenDocuments?: () => void;
+  canExportActiveConversation?: boolean;
+  onExportActiveConversation?: () => void;
+  searchInputRef?: RefObject<HTMLInputElement | null>;
 }
 
 function groupConversationsByDate(conversations: Conversation[]): Array<{
@@ -105,6 +118,15 @@ export function Sidebar({
   imageGenerationEnabled = false,
   workspaceMode = 'chat',
   onSelectWorkspaceMode,
+  features,
+  hasMoreConversations = false,
+  loadingMoreConversations = false,
+  onLoadMoreConversations,
+  onOpenMemories,
+  onOpenDocuments,
+  canExportActiveConversation = false,
+  onExportActiveConversation,
+  searchInputRef,
 }: SidebarProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
@@ -296,12 +318,63 @@ export function Sidebar({
               </span>
             </button>
           )}
+
+          {((features?.memory && onOpenMemories) || (features?.documents && onOpenDocuments)) && (
+            <div className="grid grid-cols-2 gap-1.5">
+              {features?.memory && onOpenMemories && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenMemories();
+                    onCloseMobile();
+                  }}
+                  aria-label="Open memories"
+                  className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-transparent text-xs font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-strong,var(--z-surface-hover))] dark:hover:bg-[var(--glass-bg,var(--z-surface-hover))] hover:border-[var(--z-border)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <Brain className="w-3.5 h-3.5 text-[var(--z-accent)] shrink-0" />
+                  <span className="truncate">Memories</span>
+                </button>
+              )}
+              {features?.documents && onOpenDocuments && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenDocuments();
+                    onCloseMobile();
+                  }}
+                  aria-label="Open documents"
+                  className="flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-transparent text-xs font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-strong,var(--z-surface-hover))] dark:hover:bg-[var(--glass-bg,var(--z-surface-hover))] hover:border-[var(--z-border)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  <FileText className="w-3.5 h-3.5 text-[var(--z-accent)] shrink-0" />
+                  <span className="truncate">Documents</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {features?.export && canExportActiveConversation && onExportActiveConversation && (
+            <button
+              type="button"
+              onClick={() => {
+                onExportActiveConversation();
+                onCloseMobile();
+              }}
+              aria-label="Export active chat as Markdown"
+              className="w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl border border-transparent text-xs font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-strong,var(--z-surface-hover))] dark:hover:bg-[var(--glass-bg,var(--z-surface-hover))] hover:border-[var(--z-border)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Download className="w-3.5 h-3.5 text-[var(--z-accent)] shrink-0" />
+                <span className="truncate">Export Chat (.md)</span>
+              </span>
+            </button>
+          )}
         </div>
 
         {/* Search */}
         <div className="relative">
           <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--z-text-muted)] pointer-events-none" />
           <input
+            ref={isMobileDrawer === isOpen ? searchInputRef : undefined}
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
@@ -501,6 +574,22 @@ export function Sidebar({
                 })}
               </div>
             ))}
+
+            {hasMoreConversations && onLoadMoreConversations && (
+              <div className="pt-1 px-1">
+                <button
+                  type="button"
+                  disabled={loadingMoreConversations}
+                  onClick={onLoadMoreConversations}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl border border-[var(--z-border)] bg-[var(--glass-bg,var(--z-surface))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] hover:border-[var(--z-border-strong)] disabled:opacity-50 disabled:cursor-not-allowed text-xs font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                >
+                  {loadingMoreConversations && (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
+                  )}
+                  <span>{loadingMoreConversations ? 'Loading...' : 'Load more'}</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </nav>

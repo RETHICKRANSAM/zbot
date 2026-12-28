@@ -7,22 +7,29 @@ import {
 } from 'react';
 import {
   AlertCircle,
+  Brain,
   CheckCircle2,
+  Download,
   Loader2,
+  LogOut,
   RotateCcw,
+  Shield,
   Square,
+  Trash2,
   Volume2,
   X,
 } from 'lucide-react';
-import type {
-  PublicConfig,
-  ThemeMode,
-  UpdateSettingsPayload,
-  UserSettings,
-  VoiceLanguagePreference,
-  VoiceOption,
-  VoicePreviewPayload,
-  VoicePreviewStatus,
+import {
+  SUPPORTED_VOICE_LANGUAGES,
+  type AccountExportFormat,
+  type PublicConfig,
+  type ThemeMode,
+  type UpdateSettingsPayload,
+  type UserSettings,
+  type VoiceLanguagePreference,
+  type VoiceOption,
+  type VoicePreviewPayload,
+  type VoicePreviewStatus,
 } from '../types/api';
 
 const DEFAULT_CURATED_VOICE_ID = 'Xb7hH8MSUJpSbSDYk0k2';
@@ -84,12 +91,34 @@ const FALLBACK_VOICE_OPTIONS: VoiceOption[] = [
   },
 ];
 
-const VOICE_LANGUAGE_OPTIONS: Array<{ value: VoiceLanguagePreference; label: string }> = [
-  { value: 'auto', label: 'Auto (Match your language)' },
-  { value: 'english', label: 'English' },
-  { value: 'tamil', label: 'Tamil' },
-  { value: 'tanglish', label: 'Tanglish' },
-];
+const LANGUAGE_LABELS: Record<VoiceLanguagePreference, string> = {
+  auto: 'Auto (Match your language)',
+  english: 'English',
+  tamil: 'Tamil',
+  tanglish: 'Tanglish',
+  hindi: 'Hindi',
+  telugu: 'Telugu',
+  malayalam: 'Malayalam',
+  kannada: 'Kannada',
+  bengali: 'Bengali',
+  marathi: 'Marathi',
+  gujarati: 'Gujarati',
+  punjabi: 'Punjabi',
+  odia: 'Odia',
+  assamese: 'Assamese',
+  urdu: 'Urdu',
+};
+
+const VOICE_LANGUAGE_OPTIONS: Array<{ value: VoiceLanguagePreference; label: string }> =
+  SUPPORTED_VOICE_LANGUAGES.map((value) => ({
+    value,
+    label: LANGUAGE_LABELS[value],
+  }));
+
+function clampUnitInterval(value: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(1, Math.max(0, Math.round(value * 100) / 100));
+}
 
 function clampVoiceSpeed(value: number): number {
   if (!Number.isFinite(value)) return 1.0;
@@ -116,6 +145,12 @@ interface SettingsModalProps {
   voicePreviewError?: string | null;
   onPreviewVoice?: (payload: VoicePreviewPayload) => void | Promise<void>;
   onStopPreviewVoice?: () => void;
+  userEmail?: string | null;
+  avatarUrl?: string | null;
+  onOpenMemories?: () => void;
+  onExportAccountData?: (format: AccountExportFormat) => void | Promise<void>;
+  onDeleteAccount?: () => void | Promise<void>;
+  onSignOut?: () => void | Promise<void>;
 }
 
 export function SettingsModal({
@@ -133,6 +168,12 @@ export function SettingsModal({
   voicePreviewError,
   onPreviewVoice,
   onStopPreviewVoice,
+  userEmail,
+  avatarUrl,
+  onOpenMemories,
+  onExportAccountData,
+  onDeleteAccount,
+  onSignOut,
 }: SettingsModalProps) {
   const [displayName, setDisplayName] = useState('');
   const [theme, setTheme] = useState<ThemeMode>('system');
@@ -141,17 +182,28 @@ export function SettingsModal({
   const [temperature, setTemperature] = useState(0.4);
   const [maxTokensInput, setMaxTokensInput] = useState('2048');
   const [systemPrompt, setSystemPrompt] = useState('');
+  const [preferredLanguage, setPreferredLanguage] = useState<VoiceLanguagePreference>('auto');
   const [webSearchEnabled, setWebSearchEnabled] = useState(true);
+  const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [voiceId, setVoiceId] = useState(DEFAULT_CURATED_VOICE_ID);
   const [voiceLanguage, setVoiceLanguage] = useState<VoiceLanguagePreference>('auto');
   const [voiceSpeed, setVoiceSpeed] = useState(1.0);
+  const [voiceStability, setVoiceStability] = useState(0.5);
+  const [voiceStyle, setVoiceStyle] = useState(0.0);
+  const [autoSpeak, setAutoSpeak] = useState(false);
   const [voiceAutoDetect, setVoiceAutoDetect] = useState(true);
   const [localPreviewStatus, setLocalPreviewStatus] = useState<VoicePreviewStatus>('idle');
   const [localPreviewError, setLocalPreviewError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<AccountExportFormat | null>(null);
+  const [privacyNotice, setPrivacyNotice] = useState<string | null>(null);
+  const [privacyError, setPrivacyError] = useState<string | null>(null);
+  const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const onStopPreviewVoiceRef = useRef(onStopPreviewVoice);
   onStopPreviewVoiceRef.current = onStopPreviewVoice;
@@ -203,7 +255,14 @@ export function SettingsModal({
     setTemperature(settings.temperature);
     setMaxTokensInput(String(settings.max_tokens));
     setSystemPrompt(settings.system_prompt);
+    setPreferredLanguage(
+      settings.preferred_language ||
+        settings.voice_language ||
+        publicConfig?.default_voice_language ||
+        'auto'
+    );
     setWebSearchEnabled(settings.web_search_enabled ?? true);
+    setMemoryEnabled(settings.memory_enabled ?? true);
     setVoiceEnabled(settings.voice_enabled ?? true);
     setVoiceId(settings.voice_id || publicConfig?.default_voice_id || DEFAULT_CURATED_VOICE_ID);
     setVoiceLanguage(
@@ -216,11 +275,28 @@ export function SettingsModal({
           : publicConfig?.default_voice_speed ?? 1.0
       )
     );
+    setVoiceStability(
+      clampUnitInterval(
+        typeof settings.voice_stability === 'number' ? settings.voice_stability : 0.5,
+        0.5
+      )
+    );
+    setVoiceStyle(
+      clampUnitInterval(
+        typeof settings.voice_style === 'number' ? settings.voice_style : 0.0,
+        0.0
+      )
+    );
+    setAutoSpeak(settings.auto_speak ?? false);
     setVoiceAutoDetect(settings.voice_auto_detect ?? true);
     setLocalPreviewStatus('idle');
     setLocalPreviewError(null);
     setSaveError(null);
     setSavedNotice(false);
+    setAvatarLoadError(false);
+    setPrivacyNotice(null);
+    setPrivacyError(null);
+    setConfirmDeleteAccount(false);
     initializedRef.current = true;
   }, [isOpen, settings, publicConfig]);
 
@@ -336,11 +412,15 @@ export function SettingsModal({
     setTemperature(publicConfig.default_temperature);
     setMaxTokensInput(String(publicConfig.default_max_tokens));
     setSystemPrompt(publicConfig.default_system_prompt);
+    setPreferredLanguage(publicConfig.default_voice_language || 'auto');
     if (publicConfig.features.voice) {
       setVoiceEnabled(true);
       setVoiceId(publicConfig.default_voice_id || DEFAULT_CURATED_VOICE_ID);
       setVoiceLanguage(publicConfig.default_voice_language || 'auto');
       setVoiceSpeed(clampVoiceSpeed(publicConfig.default_voice_speed ?? 1.0));
+      setVoiceStability(0.5);
+      setVoiceStyle(0.0);
+      setAutoSpeak(false);
       setVoiceAutoDetect(true);
     }
   };
@@ -441,13 +521,18 @@ export function SettingsModal({
         temperature,
         max_tokens: resolvedMaxTokens,
         system_prompt: systemPrompt.trim(),
+        preferred_language: preferredLanguage,
         ...(publicConfig?.features.web_search ? { web_search_enabled: webSearchEnabled } : {}),
+        ...(publicConfig?.features.memory ? { memory_enabled: memoryEnabled } : {}),
         ...(publicConfig?.features.voice
           ? {
               voice_enabled: voiceEnabled,
               voice_id: voiceId,
               voice_language: voiceLanguage,
               voice_speed: clampVoiceSpeed(voiceSpeed),
+              voice_stability: clampUnitInterval(voiceStability, 0.5),
+              voice_style: clampUnitInterval(voiceStyle, 0.0),
+              auto_speak: autoSpeak,
               voice_auto_detect: voiceAutoDetect,
             }
           : {}),
@@ -481,6 +566,43 @@ export function SettingsModal({
 
   const temperaturePct = Math.min(100, Math.max(0, (temperature / 2) * 100));
   const voiceSpeedPct = Math.min(100, Math.max(0, ((voiceSpeed - 0.7) / 0.5) * 100));
+  const voiceStabilityPct = Math.min(100, Math.max(0, voiceStability * 100));
+  const voiceStylePct = Math.min(100, Math.max(0, voiceStyle * 100));
+  const effectiveEmail = settings?.email || userEmail || null;
+  const effectiveAvatar = avatarUrl || settings?.avatar_url || null;
+  const effectiveDisplayName = displayName.trim() || settings?.display_name || effectiveEmail || 'Account';
+
+  const handleExportClick = async (format: AccountExportFormat) => {
+    if (!onExportAccountData || exportingFormat !== null || deletingAccount) return;
+    setPrivacyError(null);
+    setPrivacyNotice(null);
+    setExportingFormat(format);
+    try {
+      await onExportAccountData(format);
+      setPrivacyNotice(
+        format === 'json' ? 'Account data exported as JSON.' : 'Account data exported as Markdown.'
+      );
+    } catch (err) {
+      setPrivacyError(err instanceof Error ? err.message : 'Failed to export account data.');
+    } finally {
+      setExportingFormat(null);
+    }
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (!onDeleteAccount || deletingAccount) return;
+    setPrivacyError(null);
+    setPrivacyNotice(null);
+    setDeletingAccount(true);
+    try {
+      await onDeleteAccount();
+      setConfirmDeleteAccount(false);
+    } catch (err) {
+      setPrivacyError(err instanceof Error ? err.message : 'Failed to delete account data.');
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
 
   return (
     <div
@@ -771,6 +893,32 @@ export function SettingsModal({
                 />
               </div>
 
+              {/* Preferred Language */}
+              <div>
+                <label
+                  htmlFor="settings-preferred-language"
+                  className="block text-sm font-medium mb-1.5 text-[var(--z-text-primary)]"
+                >
+                  Preferred Language
+                </label>
+                <select
+                  id="settings-preferred-language"
+                  disabled={saving}
+                  value={preferredLanguage}
+                  onChange={(e) => setPreferredLanguage(e.target.value as VoiceLanguagePreference)}
+                  className={inputClass}
+                >
+                  {VOICE_LANGUAGE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value} className={optionClass}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--z-text-muted)]">
+                  Choose your default response language across all 15 supported languages or Auto-detect.
+                </p>
+              </div>
+
               {publicConfig?.features.web_search && (
                 <div className="pt-4 border-t border-[var(--z-border)]">
                   <div className="flex items-center justify-between gap-4 py-1">
@@ -795,6 +943,55 @@ export function SettingsModal({
                     />
                   </div>
                 </div>
+              )}
+
+              {publicConfig?.features.memory && (
+                <section
+                  aria-labelledby="settings-memory-heading"
+                  className="pt-4 border-t border-[var(--z-border)] space-y-3"
+                >
+                  <h3
+                    id="settings-memory-heading"
+                    className="text-sm font-semibold text-[var(--z-text-primary)]"
+                  >
+                    Memory
+                  </h3>
+                  <div className="flex items-center justify-between gap-4 py-1">
+                    <div className="min-w-0 flex-1">
+                      <label
+                        htmlFor="settings-memory-enabled"
+                        className="block text-sm font-medium text-[var(--z-text-primary)] cursor-pointer"
+                      >
+                        Long-Term Memory
+                      </label>
+                      <p className="text-xs mt-0.5 text-[var(--z-text-secondary)]">
+                        Remember your saved notes and preferences across conversations.
+                      </p>
+                    </div>
+                    <input
+                      id="settings-memory-enabled"
+                      type="checkbox"
+                      disabled={saving}
+                      checked={memoryEnabled}
+                      onChange={(e) => setMemoryEnabled(e.target.checked)}
+                      className={checkboxSwitchClass}
+                    />
+                  </div>
+                  {onOpenMemories && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => {
+                        handleRequestClose();
+                        onOpenMemories();
+                      }}
+                      className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    >
+                      <Brain className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                      <span>Open Memories</span>
+                    </button>
+                  )}
+                </section>
               )}
 
               {publicConfig?.features.voice && (
@@ -914,6 +1111,28 @@ export function SettingsModal({
                   <div className="flex items-center justify-between gap-4">
                     <div className="min-w-0 flex-1">
                       <label
+                        htmlFor="settings-auto-speak"
+                        className="block text-sm font-medium text-[var(--z-text-primary)] cursor-pointer"
+                      >
+                        Auto-speak Responses
+                      </label>
+                      <p className="text-xs mt-0.5 text-[var(--z-text-secondary)]">
+                        Automatically read newly completed assistant replies aloud. Historical chats are never auto-played.
+                      </p>
+                    </div>
+                    <input
+                      id="settings-auto-speak"
+                      type="checkbox"
+                      disabled={saving}
+                      checked={autoSpeak}
+                      onChange={(e) => setAutoSpeak(e.target.checked)}
+                      className={checkboxSwitchClass}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <label
                         htmlFor="settings-voice-auto-detect"
                         className="block text-sm font-medium text-[var(--z-text-primary)] cursor-pointer"
                       >
@@ -931,6 +1150,72 @@ export function SettingsModal({
                       onChange={(e) => setVoiceAutoDetect(e.target.checked)}
                       className={checkboxSwitchClass}
                     />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="min-w-0">
+                      <div className="flex justify-between items-center mb-1.5 gap-2">
+                        <label
+                          htmlFor="settings-voice-stability"
+                          className="text-sm font-medium text-[var(--z-text-primary)]"
+                        >
+                          Voice Stability
+                        </label>
+                        <span className="px-2 py-0.5 rounded-md bg-[var(--z-accent-soft)] dark:bg-[var(--glass-bg)] border border-[var(--z-border)] text-xs font-mono font-medium text-[var(--z-accent)]">
+                          {voiceStability.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="min-h-[42px] flex items-center px-3.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)] focus-within:border-[var(--z-accent)] dark:focus-within:border-[var(--glass-highlight)] transition-colors">
+                        <input
+                          id="settings-voice-stability"
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          disabled={saving}
+                          value={voiceStability}
+                          onChange={(e) =>
+                            setVoiceStability(clampUnitInterval(parseFloat(e.target.value), 0.5))
+                          }
+                          style={{
+                            background: `linear-gradient(to right, var(--z-accent) ${voiceStabilityPct}%, var(--z-border-strong) ${voiceStabilityPct}%)`,
+                          }}
+                          className={rangeInputClass}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="min-w-0">
+                      <div className="flex justify-between items-center mb-1.5 gap-2">
+                        <label
+                          htmlFor="settings-voice-style"
+                          className="text-sm font-medium text-[var(--z-text-primary)]"
+                        >
+                          Voice Style
+                        </label>
+                        <span className="px-2 py-0.5 rounded-md bg-[var(--z-accent-soft)] dark:bg-[var(--glass-bg)] border border-[var(--z-border)] text-xs font-mono font-medium text-[var(--z-accent)]">
+                          {voiceStyle.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="min-h-[42px] flex items-center px-3.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)] focus-within:border-[var(--z-accent)] dark:focus-within:border-[var(--glass-highlight)] transition-colors">
+                        <input
+                          id="settings-voice-style"
+                          type="range"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          disabled={saving}
+                          value={voiceStyle}
+                          onChange={(e) =>
+                            setVoiceStyle(clampUnitInterval(parseFloat(e.target.value), 0.0))
+                          }
+                          style={{
+                            background: `linear-gradient(to right, var(--z-accent) ${voiceStylePct}%, var(--z-border-strong) ${voiceStylePct}%)`,
+                          }}
+                          className={rangeInputClass}
+                        />
+                      </div>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] items-end gap-4">
@@ -1006,6 +1291,181 @@ export function SettingsModal({
                     >
                       <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--z-text-primary)]" />
                       <span className="min-w-0 break-words">{effectivePreviewError}</span>
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* Account Section */}
+              <section
+                aria-labelledby="settings-account-heading"
+                className="pt-5 border-t border-[var(--z-border)] space-y-3"
+              >
+                <h3
+                  id="settings-account-heading"
+                  className="text-sm font-semibold text-[var(--z-text-primary)]"
+                >
+                  Account
+                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--z-border)] bg-[var(--glass-bg)] p-3.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {effectiveAvatar && !avatarLoadError ? (
+                      <img
+                        src={effectiveAvatar}
+                        alt={effectiveDisplayName}
+                        referrerPolicy="no-referrer"
+                        onError={() => setAvatarLoadError(true)}
+                        className="w-10 h-10 rounded-full object-cover ring-1 ring-[var(--z-border-strong)] shrink-0"
+                      />
+                    ) : (
+                      <div
+                        aria-hidden="true"
+                        className="w-10 h-10 rounded-full bg-[var(--z-accent)] text-[var(--z-accent-contrast)] text-sm font-semibold flex items-center justify-center shrink-0"
+                      >
+                        {effectiveDisplayName.charAt(0).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-[var(--z-text-primary)] truncate">
+                        {effectiveDisplayName}
+                      </p>
+                      {effectiveEmail && (
+                        <p className="text-xs text-[var(--z-text-secondary)] truncate">
+                          {effectiveEmail}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {onSignOut && (
+                    <button
+                      type="button"
+                      disabled={saving || deletingAccount}
+                      onClick={() => void onSignOut()}
+                      className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--z-border-strong)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    >
+                      <LogOut className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                      <span>Log out</span>
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              {/* Privacy Section */}
+              {(onExportAccountData || onDeleteAccount) && (
+                <section
+                  aria-labelledby="settings-privacy-heading"
+                  className="pt-5 border-t border-[var(--z-border)] space-y-3"
+                >
+                  <div className="flex items-center gap-2">
+                    <Shield className="w-4 h-4 text-[var(--z-accent)]" aria-hidden="true" />
+                    <h3
+                      id="settings-privacy-heading"
+                      className="text-sm font-semibold text-[var(--z-text-primary)]"
+                    >
+                      Privacy &amp; Data
+                    </h3>
+                  </div>
+
+                  {onExportAccountData && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={saving || exportingFormat !== null || deletingAccount}
+                        onClick={() => void handleExportClick('json')}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                      >
+                        {exportingFormat === 'json' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                        )}
+                        <span>Export Data (JSON)</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving || exportingFormat !== null || deletingAccount}
+                        onClick={() => void handleExportClick('markdown')}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--input-bg,var(--z-input-bg))] dark:bg-[var(--glass-bg)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                      >
+                        {exportingFormat === 'markdown' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                        )}
+                        <span>Export Data (Markdown)</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {onDeleteAccount && (
+                    <div className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--glass-bg)] p-3.5 space-y-2.5">
+                      <div className="min-w-0">
+                        <p className="text-xs font-medium text-[var(--z-text-primary)]">
+                          Delete account data
+                        </p>
+                        <p className="text-[11px] text-[var(--z-text-secondary)] mt-0.5">
+                          Permanently delete your conversations, memories, documents, and sign out.
+                        </p>
+                      </div>
+                      {confirmDeleteAccount ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={deletingAccount}
+                            onClick={() => void handleConfirmDeleteAccount()}
+                            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:opacity-90 disabled:opacity-50 text-xs font-semibold transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                          >
+                            {deletingAccount ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>{deletingAccount ? 'Deleting...' : 'Confirm Delete Account'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingAccount}
+                            onClick={() => setConfirmDeleteAccount(false)}
+                            className="min-h-[34px] px-3 py-1.5 rounded-xl border border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={saving || deletingAccount}
+                          onClick={() => {
+                            setPrivacyError(null);
+                            setPrivacyNotice(null);
+                            setConfirmDeleteAccount(true);
+                          }}
+                          className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--z-border-strong)] hover:bg-[var(--z-highlight-soft)] text-xs font-medium text-[var(--z-text-primary)] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                          <span>Delete Account</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {privacyError && (
+                    <div
+                      role="alert"
+                      className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] dark:bg-[var(--glass-bg-hover)] px-3 py-2 text-xs text-[var(--z-text-primary)] flex items-start gap-2"
+                    >
+                      <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0 text-[var(--z-text-primary)]" />
+                      <span className="min-w-0 break-words">{privacyError}</span>
+                    </div>
+                  )}
+
+                  {privacyNotice && (
+                    <div
+                      role="status"
+                      className="rounded-xl border border-[var(--z-border-strong)] bg-[var(--z-accent-soft)] dark:bg-[var(--glass-bg-hover)] px-3 py-2 text-xs text-[var(--z-text-primary)] flex items-center gap-2"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-[var(--z-accent)]" />
+                      <span>{privacyNotice}</span>
                     </div>
                   )}
                 </section>
