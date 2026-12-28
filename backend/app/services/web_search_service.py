@@ -143,7 +143,7 @@ class TavilySearchService:
 
         max_retries = min(self.settings.llm_max_retries, 2)
         base_delay = self.settings.llm_retry_base_delay_seconds
-        timeout = httpx.Timeout(self.settings.web_search_timeout_seconds, connect=6.0)
+        timeout = httpx.Timeout(self.settings.web_search_timeout_seconds, connect=4.0)
 
         for attempt in range(max_retries + 1):
             try:

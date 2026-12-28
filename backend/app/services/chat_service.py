@@ -540,6 +540,9 @@ class ChatService:
             reuse_user_message: dict[str, Any] | None = None
             retry_assistant_message: dict[str, Any] | None = None
 
+            history_fetch_limit = (
+                200 if req.regenerate else min(200, max(40, self.settings.llm_context_window_messages * 2))
+            )
             if (
                 prior_idempotency is not None
                 and prior_idempotency.status == "error"
@@ -564,7 +567,7 @@ class ChatService:
                 profile, conversation, existing_messages = await asyncio.gather(
                     self.db.get_or_create_profile(user),
                     self.db.get_conversation(user, conversation_id),
-                    self.db.list_messages(user, conversation_id, limit=200),
+                    self.db.list_messages(user, conversation_id, limit=history_fetch_limit),
                 )
             elif req_conv_id is None:
                 if client_message_id:
@@ -584,7 +587,7 @@ class ChatService:
                         locked_conv_key = (user.id, conversation_id)
                         conversation, existing_messages = await asyncio.gather(
                             self.db.get_conversation(user, conversation_id),
-                            self.db.list_messages(user, conversation_id, limit=200),
+                            self.db.list_messages(user, conversation_id, limit=history_fetch_limit),
                         )
                     else:
                         initial_title = derive_conversation_title(req.content or "New Chat")
@@ -605,7 +608,7 @@ class ChatService:
                 profile, conversation, existing_messages = await asyncio.gather(
                     self.db.get_or_create_profile(user),
                     self.db.get_conversation(user, conversation_id),
-                    self.db.list_messages(user, conversation_id, limit=200),
+                    self.db.list_messages(user, conversation_id, limit=history_fetch_limit),
                 )
 
             if client_message_id and existing_messages:
