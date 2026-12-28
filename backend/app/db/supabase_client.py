@@ -3,9 +3,11 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import math
 import time
 from collections import OrderedDict
 from typing import Any
+from urllib.parse import quote
 from weakref import WeakKeyDictionary
 
 import httpx
@@ -70,6 +72,25 @@ def _put_cached_profile(http_client: httpx.AsyncClient, user_id: str, row: dict[
     cache.move_to_end(user_id)
     while len(cache) > _PROFILE_CACHE_MAX_ENTRIES:
         cache.popitem(last=False)
+
+
+def _invalidate_cached_profile(http_client: httpx.AsyncClient, user_id: str) -> None:
+    cache = _client_profile_cache(http_client)
+    if cache is not None:
+        cache.pop(user_id, None)
+
+
+def format_pgvector(values: list[float]) -> str:
+    """Serialize a float embedding into pgvector literal syntax while rejecting NaN/Inf."""
+    if not values:
+        raise ValueError("Embedding vector cannot be empty.")
+    formatted: list[str] = []
+    for v in values:
+        f = float(v)
+        if not math.isfinite(f):
+            raise ValueError("Embedding vector contains non-finite values.")
+        formatted.append(f"{f:.8g}")
+    return "[" + ",".join(formatted) + "]"
 
 
 class SupabaseUserDB:
@@ -448,3 +469,525 @@ class SupabaseUserDB:
                 "created_at": f"gte.{created_at_iso}",
             },
         )
+
+    # ------------------------------------------------------------------
+    # RPC & Private Storage Helpers (caller JWT enforces RLS)
+    # ------------------------------------------------------------------
+    async def _rpc(
+        self,
+        function_name: str,
+        user: AuthenticatedUser,
+        json_body: dict[str, Any],
+    ) -> Any:
+        self._ensure_configured()
+        url = f"{self.base_url}/rest/v1/rpc/{function_name}"
+        try:
+            resp = await self.http_client.request(
+                "POST",
+                url,
+                headers=self._headers(user),
+                json=json_body,
+                timeout=15.0,
+            )
+        except httpx.HTTPError as exc:
+            logger.error("Supabase RPC network failure on %s: %s", function_name, type(exc).__name__)
+            raise AppError(
+                status_code=503,
+                code="database_unavailable",
+                message="Database service is temporarily unavailable.",
+            ) from exc
+
+        if resp.status_code == 401:
+            logger.warning("Supabase RPC 401 on %s", function_name)
+            raise AppError(status_code=401, code="invalid_token", message="Invalid or expired token.")
+        if resp.status_code == 403:
+            raise AppError(status_code=403, code="forbidden", message="You do not have access to this resource.")
+        if resp.status_code >= 400:
+            logger.error("Supabase RPC error %s on %s", resp.status_code, function_name)
+            raise AppError(
+                status_code=502,
+                code="database_error",
+                message="Database search operation failed.",
+            )
+
+        if not resp.content:
+            return []
+        return resp.json()
+
+    async def upload_storage_object(
+        self,
+        user: AuthenticatedUser,
+        *,
+        bucket: str = "user-documents",
+        storage_path: str,
+        data: bytes,
+        mime_type: str,
+    ) -> None:
+        self._ensure_configured()
+        safe_path = quote(storage_path.lstrip("/"), safe="/")
+        url = f"{self.base_url}/storage/v1/object/{bucket}/{safe_path}"
+        headers = {
+            "apikey": self.anon_key,
+            "Authorization": f"Bearer {user.access_token}",
+            "Content-Type": mime_type,
+            "x-upsert": "true",
+        }
+        try:
+            resp = await self.http_client.post(url, headers=headers, content=data, timeout=30.0)
+        except httpx.HTTPError as exc:
+            logger.error("Supabase storage upload network failure (%s): %s", bucket, type(exc).__name__)
+            raise AppError(
+                status_code=503,
+                code="storage_unavailable",
+                message="Document storage service is temporarily unavailable.",
+            ) from exc
+
+        if resp.status_code == 401:
+            raise AppError(status_code=401, code="invalid_token", message="Invalid or expired token.")
+        if resp.status_code == 403:
+            raise AppError(status_code=403, code="forbidden", message="Permission denied when uploading document.")
+        if resp.status_code >= 400:
+            logger.error("Supabase storage upload error %s on bucket %s", resp.status_code, bucket)
+            raise AppError(
+                status_code=502,
+                code="storage_upload_failed",
+                message="Failed to store document in private storage.",
+            )
+
+    async def delete_storage_object(
+        self,
+        user: AuthenticatedUser,
+        *,
+        bucket: str = "user-documents",
+        storage_path: str,
+    ) -> None:
+        self._ensure_configured()
+        safe_path = quote(storage_path.lstrip("/"), safe="/")
+        url = f"{self.base_url}/storage/v1/object/{bucket}/{safe_path}"
+        headers = {
+            "apikey": self.anon_key,
+            "Authorization": f"Bearer {user.access_token}",
+        }
+        try:
+            resp = await self.http_client.delete(url, headers=headers, timeout=15.0)
+        except httpx.HTTPError as exc:
+            logger.warning("Supabase storage delete network failure (%s): %s", bucket, type(exc).__name__)
+            return
+
+        if resp.status_code == 401:
+            raise AppError(status_code=401, code="invalid_token", message="Invalid or expired token.")
+        if resp.status_code in {404}:
+            return
+        if resp.status_code >= 400:
+            logger.warning("Supabase storage delete returned %s on bucket %s", resp.status_code, bucket)
+
+    # ------------------------------------------------------------------
+    # Long-Term Memory (public.user_memories)
+    # ------------------------------------------------------------------
+    async def list_user_memories(
+        self,
+        user: AuthenticatedUser,
+        *,
+        category: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {
+            "user_id": f"eq.{user.id}",
+            "select": "id,user_id,content,category,created_at,updated_at",
+            "order": "updated_at.desc",
+            "limit": str(limit),
+            "offset": str(offset),
+        }
+        if category and category.strip():
+            params["category"] = f"eq.{category.strip().lower()}"
+        rows = await self._request("GET", "user_memories", user, params=params)
+        return rows or []
+
+    async def get_user_memory(self, user: AuthenticatedUser, memory_id: str) -> dict[str, Any]:
+        rows = await self._request(
+            "GET",
+            "user_memories",
+            user,
+            params={
+                "id": f"eq.{memory_id}",
+                "user_id": f"eq.{user.id}",
+                "select": "id,user_id,content,category,created_at,updated_at",
+                "limit": "1",
+            },
+        )
+        if not rows:
+            raise AppError(status_code=404, code="not_found", message="Memory not found.")
+        return rows[0]
+
+    async def create_user_memory(
+        self,
+        user: AuthenticatedUser,
+        *,
+        content: str,
+        category: str = "general",
+        embedding: list[float] | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "user_id": user.id,
+            "content": content,
+            "category": category,
+        }
+        if embedding is not None:
+            payload["embedding"] = format_pgvector(embedding)
+        rows = await self._request(
+            "POST",
+            "user_memories",
+            user,
+            params={"select": "id,user_id,content,category,created_at,updated_at"},
+            json_body=payload,
+            prefer="return=representation",
+        )
+        if not rows:
+            raise AppError(status_code=500, code="create_failed", message="Could not save memory.")
+        return rows[0]
+
+    async def update_user_memory(
+        self,
+        user: AuthenticatedUser,
+        memory_id: str,
+        updates: dict[str, Any],
+    ) -> dict[str, Any]:
+        payload = dict(updates)
+        if "embedding" in payload and isinstance(payload["embedding"], list):
+            payload["embedding"] = format_pgvector(payload["embedding"])
+        rows = await self._request(
+            "PATCH",
+            "user_memories",
+            user,
+            params={
+                "id": f"eq.{memory_id}",
+                "user_id": f"eq.{user.id}",
+                "select": "id,user_id,content,category,created_at,updated_at",
+            },
+            json_body=payload,
+            prefer="return=representation",
+        )
+        if not rows:
+            raise AppError(status_code=404, code="not_found", message="Memory not found.")
+        return rows[0]
+
+    async def delete_user_memory(self, user: AuthenticatedUser, memory_id: str) -> None:
+        rows = await self._request(
+            "DELETE",
+            "user_memories",
+            user,
+            params={
+                "id": f"eq.{memory_id}",
+                "user_id": f"eq.{user.id}",
+                "select": "id",
+            },
+            prefer="return=representation",
+        )
+        if not rows:
+            raise AppError(status_code=404, code="not_found", message="Memory not found.")
+
+    async def match_user_memories(
+        self,
+        user: AuthenticatedUser,
+        *,
+        query_embedding: list[float],
+        match_count: int = 5,
+        similarity_threshold: float = 0.55,
+    ) -> list[dict[str, Any]]:
+        rows = await self._rpc(
+            "match_user_memories",
+            user,
+            {
+                "query_embedding": format_pgvector(query_embedding),
+                "match_count": int(match_count),
+                "similarity_threshold": float(similarity_threshold),
+            },
+        )
+        return rows if isinstance(rows, list) else []
+
+    # ------------------------------------------------------------------
+    # Documents & Chunks (public.documents, public.document_chunks)
+    # ------------------------------------------------------------------
+    async def list_documents(
+        self,
+        user: AuthenticatedUser,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        rows = await self._request(
+            "GET",
+            "documents",
+            user,
+            params={
+                "user_id": f"eq.{user.id}",
+                "select": "id,user_id,name,mime_type,size_bytes,storage_path,status,error_message,page_count,created_at,updated_at",
+                "order": "created_at.desc",
+                "limit": str(limit),
+                "offset": str(offset),
+            },
+        )
+        return rows or []
+
+    async def get_document(self, user: AuthenticatedUser, doc_id: str) -> dict[str, Any]:
+        rows = await self._request(
+            "GET",
+            "documents",
+            user,
+            params={
+                "id": f"eq.{doc_id}",
+                "user_id": f"eq.{user.id}",
+                "select": "id,user_id,name,mime_type,size_bytes,storage_path,status,error_message,page_count,created_at,updated_at",
+                "limit": "1",
+            },
+        )
+        if not rows:
+            raise AppError(status_code=404, code="not_found", message="Document not found.")
+        return rows[0]
+
+    async def create_document(
+        self,
+        user: AuthenticatedUser,
+        *,
+        name: str,
+        mime_type: str,
+        size_bytes: int,
+        storage_path: str,
+        status: str = "pending",
+        page_count: int | None = None,
+        error_message: str | None = None,
+        doc_id: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "user_id": user.id,
+            "name": name,
+            "mime_type": mime_type,
+            "size_bytes": int(size_bytes),
+            "storage_path": storage_path,
+            "status": status,
+        }
+        if doc_id:
+            payload["id"] = doc_id
+        if page_count is not None:
+            payload["page_count"] = int(page_count)
+        if error_message is not None:
+            payload["error_message"] = error_message
+        rows = await self._request(
+            "POST",
+            "documents",
+            user,
+            params={
+                "select": "id,user_id,name,mime_type,size_bytes,storage_path,status,error_message,page_count,created_at,updated_at"
+            },
+            json_body=payload,
+            prefer="return=representation",
+        )
+        if not rows:
+            raise AppError(status_code=500, code="create_failed", message="Could not create document record.")
+        return rows[0]
+
+    async def update_document(
+        self,
+        user: AuthenticatedUser,
+        doc_id: str,
+        updates: dict[str, Any],
+    ) -> dict[str, Any]:
+        rows = await self._request(
+            "PATCH",
+            "documents",
+            user,
+            params={
+                "id": f"eq.{doc_id}",
+                "user_id": f"eq.{user.id}",
+                "select": "id,user_id,name,mime_type,size_bytes,storage_path,status,error_message,page_count,created_at,updated_at",
+            },
+            json_body=updates,
+            prefer="return=representation",
+        )
+        if not rows:
+            raise AppError(status_code=404, code="not_found", message="Document not found.")
+        return rows[0]
+
+    async def delete_document(self, user: AuthenticatedUser, doc_id: str) -> dict[str, Any]:
+        rows = await self._request(
+            "DELETE",
+            "documents",
+            user,
+            params={
+                "id": f"eq.{doc_id}",
+                "user_id": f"eq.{user.id}",
+                "select": "id,storage_path",
+            },
+            prefer="return=representation",
+        )
+        if not rows:
+            raise AppError(status_code=404, code="not_found", message="Document not found.")
+        return rows[0]
+
+    async def insert_document_chunks(
+        self,
+        user: AuthenticatedUser,
+        chunks: list[dict[str, Any]],
+        *,
+        batch_size: int = 50,
+    ) -> list[dict[str, Any]]:
+        if not chunks:
+            return []
+        inserted: list[dict[str, Any]] = []
+        step = max(1, int(batch_size))
+        for i in range(0, len(chunks), step):
+            batch_payload: list[dict[str, Any]] = []
+            for ch in chunks[i : i + step]:
+                row: dict[str, Any] = {
+                    "document_id": ch["document_id"],
+                    "user_id": user.id,
+                    "page": int(ch.get("page", 1)),
+                    "chunk_index": int(ch.get("chunk_index", 0)),
+                    "text": str(ch["text"]),
+                }
+                if ch.get("embedding") is not None:
+                    emb = ch["embedding"]
+                    row["embedding"] = format_pgvector(emb) if isinstance(emb, list) else emb
+                batch_payload.append(row)
+            rows = await self._request(
+                "POST",
+                "document_chunks",
+                user,
+                params={"select": "id,document_id,user_id,page,chunk_index,text,created_at,updated_at"},
+                json_body=batch_payload,
+                prefer="return=representation",
+            )
+            if rows:
+                inserted.extend(rows)
+        return inserted
+
+    async def list_document_chunks(
+        self,
+        user: AuthenticatedUser,
+        doc_id: str,
+        *,
+        limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        rows = await self._request(
+            "GET",
+            "document_chunks",
+            user,
+            params={
+                "document_id": f"eq.{doc_id}",
+                "user_id": f"eq.{user.id}",
+                "select": "id,document_id,user_id,page,chunk_index,text,created_at,updated_at",
+                "order": "page.asc,chunk_index.asc",
+                "limit": str(limit),
+            },
+        )
+        return rows or []
+
+    async def match_document_chunks(
+        self,
+        user: AuthenticatedUser,
+        *,
+        query_embedding: list[float],
+        match_count: int = 5,
+        similarity_threshold: float = 0.55,
+        filter_document_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        payload: dict[str, Any] = {
+            "query_embedding": format_pgvector(query_embedding),
+            "match_count": int(match_count),
+            "similarity_threshold": float(similarity_threshold),
+            "filter_document_id": filter_document_id,
+        }
+        rows = await self._rpc("match_document_chunks", user, payload)
+        return rows if isinstance(rows, list) else []
+
+    # ------------------------------------------------------------------
+    # Feedback (public.feedback)
+    # ------------------------------------------------------------------
+    async def upsert_feedback(
+        self,
+        user: AuthenticatedUser,
+        *,
+        message_id: str,
+        rating: int,
+        comment: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "message_id": message_id,
+            "user_id": user.id,
+            "rating": int(rating),
+            "comment": comment,
+        }
+        rows = await self._request(
+            "POST",
+            "feedback",
+            user,
+            params={
+                "on_conflict": "message_id,user_id",
+                "select": "id,message_id,user_id,rating,comment,created_at,updated_at",
+            },
+            json_body=payload,
+            prefer="resolution=merge-duplicates,return=representation",
+        )
+        if not rows:
+            raise AppError(status_code=500, code="create_failed", message="Could not save feedback.")
+        return rows[0]
+
+    async def list_feedback(
+        self,
+        user: AuthenticatedUser,
+        *,
+        message_id: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        params: dict[str, str] = {
+            "user_id": f"eq.{user.id}",
+            "select": "id,message_id,user_id,rating,comment,created_at,updated_at",
+            "order": "updated_at.desc",
+            "limit": str(limit),
+        }
+        if message_id:
+            params["message_id"] = f"eq.{message_id}"
+        rows = await self._request("GET", "feedback", user, params=params)
+        return rows or []
+
+    # ------------------------------------------------------------------
+    # Account Privacy Cleanup (caller JWT cascade across user tables)
+    # ------------------------------------------------------------------
+    async def delete_all_user_data(
+        self,
+        user: AuthenticatedUser,
+        *,
+        document_bucket: str = "user-documents",
+    ) -> dict[str, int]:
+        """Delete all caller-owned records and document storage objects under RLS."""
+        counts: dict[str, int] = {}
+
+        docs = await self.list_documents(user, limit=500, offset=0)
+        for doc in docs:
+            storage_path = doc.get("storage_path")
+            if isinstance(storage_path, str) and storage_path.strip():
+                await self.delete_storage_object(user, bucket=document_bucket, storage_path=storage_path)
+
+        # Delete in FK-safe order (children before parents) using user_id RLS scoping.
+        for table, id_col in (
+            ("feedback", "user_id"),
+            ("document_chunks", "user_id"),
+            ("documents", "user_id"),
+            ("user_memories", "user_id"),
+            ("messages", "user_id"),
+            ("conversations", "user_id"),
+            ("generated_images", "user_id"),
+            ("profiles", "id"),
+        ):
+            rows = await self._request(
+                "DELETE",
+                table,
+                user,
+                params={id_col: f"eq.{user.id}", "select": "id"},
+                prefer="return=representation",
+            )
+            counts[table] = len(rows) if isinstance(rows, list) else 0
+
+        _invalidate_cached_profile(self.http_client, user.id)
+        return counts
