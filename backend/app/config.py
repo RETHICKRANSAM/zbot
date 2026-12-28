@@ -35,7 +35,7 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
     "gemini": {
         "label": "Google Gemini (OpenAI-compatible)",
         "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "default_models": ["gemini-3.5-flash-lite", "gemini-3.5-flash"],
+        "default_models": ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-3.5-flash"],
         "requires_api_key": True,
     },
     "custom": {
@@ -121,6 +121,18 @@ class Settings(BaseSettings):
 
     # R2 / R3 future module defaults
     max_upload_size_mb: int = Field(default=10, ge=1, le=100)
+    embedding_api_key: SecretStr = SecretStr("")
+    embedding_model: str = "gemini-embedding-001"
+    embedding_dimensions: int = Field(default=1536, ge=128, le=3072)
+    embedding_timeout_seconds: float = Field(default=30.0, gt=2.0, le=120.0)
+    embedding_batch_size: int = Field(default=32, ge=1, le=100)
+    rag_chunk_size: int = Field(default=900, ge=200, le=4000)
+    rag_chunk_overlap: int = Field(default=150, ge=0, le=1000)
+    rag_top_k: int = Field(default=5, ge=1, le=20)
+    rag_similarity_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
+    memory_top_k: int = Field(default=5, ge=1, le=20)
+    memory_similarity_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
+    document_bucket_name: str = "user-documents"
     web_search_provider: str = ""
     web_search_api_key: SecretStr = SecretStr("")
     web_search_max_results: int = Field(default=5, ge=1, le=10)
@@ -188,6 +200,22 @@ class Settings(BaseSettings):
         if gemini_provider and gemini_provider.api_key:
             return gemini_provider.api_key
         return self.llm_api_key.get_secret_value().strip()
+
+    def resolve_embedding_api_key(self) -> str:
+        """Resolve the Gemini API key for embeddings (never returned to clients)."""
+        explicit = self.embedding_api_key.get_secret_value().strip()
+        if explicit:
+            return explicit
+        providers = self.get_providers()
+        gemini_provider = providers.get("gemini")
+        if gemini_provider and gemini_provider.api_key:
+            return gemini_provider.api_key
+        image_key = self.gemini_image_api_key.get_secret_value().strip()
+        if image_key:
+            return image_key
+        if (self.llm_provider or "").strip().lower() == "gemini":
+            return self.llm_api_key.get_secret_value().strip()
+        return ""
 
     def resolve_image_provider(self, model: str | None = None) -> str:
         """Determine active image backend ('pollinations', 'deepai', or 'gemini') from explicit model or settings."""
