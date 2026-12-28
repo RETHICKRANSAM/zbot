@@ -13,6 +13,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileText,
   Globe,
   Loader2,
   Pause,
@@ -22,12 +23,16 @@ import {
   RefreshCw,
   RotateCcw,
   Square,
+  ThumbsDown,
+  ThumbsUp,
   Volume2,
   Wand2,
   X,
 } from 'lucide-react';
 import type {
   ChatMessage,
+  DocumentCitation,
+  FeedbackRating,
   ImageRecord,
   VoicePlaybackState,
   WebSearchMetadata,
@@ -46,8 +51,12 @@ export interface MessageListProps {
   onSelectPrompt: (prompt: string) => void;
   onRegenerate: (assistantMessageId: string) => void;
   onEditMessage?: (content: string) => void;
+  onSaveEditMessage?: (messageId: string, content: string) => void | Promise<void>;
   onEditImage?: (image: ImageRecord) => void;
   onDownloadImage?: (image: ImageRecord) => void | Promise<void>;
+  feedbackEnabled?: boolean;
+  feedbackByMessageId?: Record<string, FeedbackRating>;
+  onSubmitFeedback?: (messageId: string, rating: FeedbackRating) => void | Promise<void>;
   voiceEnabled?: boolean;
   voicePlayback?: VoicePlaybackState;
   onPlayVoice?: (message: ChatMessage) => void;
@@ -226,6 +235,74 @@ function SearchGroundingFooter({ webSearch }: { webSearch: WebSearchMetadata | u
   );
 }
 
+function DocumentCitationsFooter({ citations }: { citations: DocumentCitation[] | undefined }) {
+  const [expanded, setExpanded] = useState(true);
+
+  if (!Array.isArray(citations) || citations.length === 0) return null;
+
+  return (
+    <div className="mt-4 rounded-2xl border border-[var(--z-border)] bg-[var(--glass-bg)] overflow-hidden">
+      <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--z-code-header)] text-[var(--text-primary)] border border-[var(--z-border)] font-medium">
+            <FileText className="w-3 h-3 text-[var(--z-accent)]" />
+            <span>From your documents</span>
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setExpanded((prev) => !prev)}
+          aria-expanded={expanded}
+          className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+        >
+          <span>Citations ({citations.length})</span>
+          {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+        </button>
+      </div>
+
+      {expanded && (
+        <div className="px-4 pb-3.5 pt-3 border-t border-[var(--z-border)] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {citations.map((cite, idx) => {
+            const label = cite.label || `${cite.document_name || 'Document'}, p. ${cite.page}`;
+            const pageLabel =
+              Number.isFinite(cite.page) && cite.page > 0 ? `Page ${cite.page}` : '';
+            const simLabel =
+              typeof cite.similarity === 'number' && Number.isFinite(cite.similarity)
+                ? `${Math.round(cite.similarity * 100)}% match`
+                : '';
+            const meta = [pageLabel, simLabel].filter(Boolean).join(' · ');
+
+            return (
+              <div
+                key={`${cite.document_id}-${cite.page}-${idx}`}
+                className="flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border border-[var(--z-border)] bg-[var(--glass-bg-strong,var(--glass-bg))]"
+              >
+                <div className="min-w-0 flex items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className="w-6 h-6 rounded-lg bg-[var(--z-code-header)] border border-[var(--z-border)] flex items-center justify-center shrink-0 text-[var(--z-accent)]"
+                  >
+                    <FileText className="w-3 h-3" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[var(--text-primary)] truncate" title={label}>
+                      {label}
+                    </p>
+                    {meta && (
+                      <p className="text-[11px] text-[var(--z-text-muted)] truncate">{meta}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function GeneratedImageCard({
   image,
   isStreaming,
@@ -314,6 +391,9 @@ function AssistantActions({
   message,
   isStreaming,
   onRegenerate,
+  feedbackEnabled = false,
+  feedbackRating,
+  onSubmitFeedback,
   voiceEnabled = false,
   voicePlayback,
   onPlayVoice,
@@ -325,6 +405,9 @@ function AssistantActions({
   message: ChatMessage;
   isStreaming: boolean;
   onRegenerate: (id: string) => void;
+  feedbackEnabled?: boolean;
+  feedbackRating?: FeedbackRating;
+  onSubmitFeedback?: (messageId: string, rating: FeedbackRating) => void | Promise<void>;
   voiceEnabled?: boolean;
   voicePlayback?: VoicePlaybackState;
   onPlayVoice?: (message: ChatMessage) => void;
@@ -486,6 +569,41 @@ function AssistantActions({
           <span>Regenerate</span>
         </button>
 
+        {feedbackEnabled && onSubmitFeedback && message.status === 'completed' && !message.id.startsWith('temp-') && (
+          <div role="group" aria-label="Response feedback" className="inline-flex items-center gap-0.5 ml-0.5">
+            <button
+              type="button"
+              disabled={isStreaming}
+              onClick={() => void onSubmitFeedback(message.id, 1)}
+              aria-label="Mark response helpful"
+              aria-pressed={feedbackRating === 1}
+              title="Helpful"
+              className={`inline-flex items-center justify-center min-h-[34px] min-w-[34px] sm:min-h-[30px] sm:min-w-[30px] p-1.5 rounded-full border transition-all duration-150 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
+                feedbackRating === 1
+                  ? 'border-[var(--z-accent)] bg-[var(--z-accent)] text-[var(--z-accent-contrast)]'
+                  : 'border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <ThumbsUp className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={isStreaming}
+              onClick={() => void onSubmitFeedback(message.id, -1)}
+              aria-label="Mark response not helpful"
+              aria-pressed={feedbackRating === -1}
+              title="Not helpful"
+              className={`inline-flex items-center justify-center min-h-[34px] min-w-[34px] sm:min-h-[30px] sm:min-w-[30px] p-1.5 rounded-full border transition-all duration-150 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
+                feedbackRating === -1
+                  ? 'border-[var(--z-accent)] bg-[var(--z-accent)] text-[var(--z-accent-contrast)]'
+                  : 'border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <ThumbsDown className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         <div className="ml-auto flex items-center gap-2">
           {timeLabel && (
             <time dateTime={message.created_at} className="text-[11px] tabular-nums text-[var(--z-text-muted)]">
@@ -541,14 +659,23 @@ function UserMessageRow({
   msg,
   isStreaming,
   onEditMessage,
+  onSaveEditMessage,
 }: {
   msg: ChatMessage;
   isStreaming: boolean;
   onEditMessage?: (content: string) => void;
+  onSaveEditMessage?: (messageId: string, content: string) => void | Promise<void>;
 }) {
   const [copied, setCopied] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState(msg.content);
+  const [savingEdit, setSavingEdit] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userTime = formatMessageTime(msg.created_at);
+
+  useEffect(() => {
+    setEditDraft(msg.content);
+  }, [msg.content]);
 
   useEffect(() => {
     return () => {
@@ -574,6 +701,82 @@ function UserMessageRow({
       // clipboard unavailable
     }
   };
+
+  const canInlineEdit = Boolean(onSaveEditMessage && !msg.id.startsWith('temp-'));
+
+  const handleStartEdit = () => {
+    if (canInlineEdit) {
+      setEditDraft(msg.content);
+      setIsEditing(true);
+    } else if (onEditMessage) {
+      onEditMessage(msg.content);
+    }
+  };
+
+  const handleCancelEdit = () => {
+    if (savingEdit) return;
+    setEditDraft(msg.content);
+    setIsEditing(false);
+  };
+
+  const handleSubmitEdit = async () => {
+    if (!onSaveEditMessage || savingEdit) return;
+    const trimmed = editDraft.trim();
+    if (!trimmed) return;
+    setSavingEdit(true);
+    try {
+      await onSaveEditMessage(msg.id, trimmed);
+      setIsEditing(false);
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  if (isEditing) {
+    return (
+      <div className="flex flex-col items-end gap-2 z-fade-up">
+        <div className="w-full max-w-[92%] sm:max-w-[78%] rounded-[22px] p-3 bg-[var(--z-user-bg)] text-[var(--z-user-text)] border border-[var(--z-border-strong)] backdrop-blur-[14px] shadow-[var(--z-shadow-card)] space-y-2.5">
+          <textarea
+            aria-label="Edit message content"
+            rows={3}
+            autoFocus
+            disabled={savingEdit}
+            value={editDraft}
+            onChange={(e) => setEditDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                handleCancelEdit();
+              } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                e.preventDefault();
+                void handleSubmitEdit();
+              }
+            }}
+            className="w-full resize-y rounded-xl border border-[var(--z-border)] bg-[var(--glass-bg)] px-3 py-2 text-[15px] leading-relaxed text-[var(--z-text-primary)] focus:outline-none focus:border-[var(--z-accent)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-50"
+          />
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={savingEdit}
+              onClick={handleCancelEdit}
+              className="min-h-[32px] px-3 py-1 rounded-full border border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] text-xs font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] disabled:opacity-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={savingEdit || !editDraft.trim()}
+              onClick={() => void handleSubmitEdit()}
+              className="min-h-[32px] inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] text-xs font-semibold disabled:opacity-50 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            >
+              {savingEdit && <Loader2 className="w-3 h-3 animate-spin motion-reduce:animate-none" />}
+              <span>Save &amp; Resend</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="group/user flex flex-col items-end gap-1.5 z-fade-up">
@@ -601,11 +804,11 @@ function UserMessageRow({
             )}
           </button>
         )}
-        {onEditMessage && msg.content && (
+        {(canInlineEdit || onEditMessage) && msg.content && (
           <button
             type="button"
             disabled={isStreaming}
-            onClick={() => onEditMessage(msg.content)}
+            onClick={handleStartEdit}
             aria-label="Edit prompt"
             className="inline-flex items-center gap-1 min-h-[28px] px-2 py-1 rounded-full hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
@@ -629,8 +832,12 @@ interface MessageRowProps {
   retryNotice: string | null;
   onRegenerate: (assistantMessageId: string) => void;
   onEditMessage?: (content: string) => void;
+  onSaveEditMessage?: (messageId: string, content: string) => void | Promise<void>;
   onEditImage?: (image: ImageRecord) => void;
   onDownloadImage?: (image: ImageRecord) => void;
+  feedbackEnabled?: boolean;
+  feedbackRating?: FeedbackRating;
+  onSubmitFeedback?: (messageId: string, rating: FeedbackRating) => void | Promise<void>;
   voiceEnabled?: boolean;
   voicePlayback?: VoicePlaybackState;
   onPlayVoice?: (message: ChatMessage) => void;
@@ -647,8 +854,12 @@ const MessageRow = memo(
     retryNotice,
     onRegenerate,
     onEditMessage,
+    onSaveEditMessage,
     onEditImage,
     onDownloadImage,
+    feedbackEnabled,
+    feedbackRating,
+    onSubmitFeedback,
     voiceEnabled,
     voicePlayback,
     onPlayVoice,
@@ -663,11 +874,13 @@ const MessageRow = memo(
           msg={msg}
           isStreaming={isStreaming}
           onEditMessage={onEditMessage}
+          onSaveEditMessage={onSaveEditMessage}
         />
       );
     }
 
     const webSearch = msg.metadata?.web_search;
+    const documentCitations = msg.metadata?.document_citations;
     const generatedImage = msg.metadata?.generated_image;
     const imageGenStatus = msg.metadata?.image_generation;
     const isSearchingWeb = msg.status === 'streaming' && webSearch?.status === 'searching';
@@ -758,6 +971,8 @@ const MessageRow = memo(
 
           <SearchGroundingFooter webSearch={webSearch} />
 
+          <DocumentCitationsFooter citations={documentCitations} />
+
           {msg.status === 'stopped' && (
             <span className="inline-flex items-center gap-1.5 mt-3 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--z-code-header)] border border-[var(--z-border)] text-[var(--z-text-muted)]">
               <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)]" />
@@ -793,6 +1008,9 @@ const MessageRow = memo(
             message={msg}
             isStreaming={isStreaming}
             onRegenerate={onRegenerate}
+            feedbackEnabled={feedbackEnabled}
+            feedbackRating={feedbackRating}
+            onSubmitFeedback={onSubmitFeedback}
             voiceEnabled={voiceEnabled}
             voicePlayback={voicePlayback}
             onPlayVoice={onPlayVoice}
@@ -810,9 +1028,13 @@ const MessageRow = memo(
     if (prev.isStreaming !== next.isStreaming) return false;
     if (prev.msg.status === 'streaming' && prev.retryNotice !== next.retryNotice) return false;
     if (prev.voiceEnabled !== next.voiceEnabled) return false;
+    if (prev.feedbackEnabled !== next.feedbackEnabled) return false;
+    if (prev.feedbackRating !== next.feedbackRating) return false;
     if (
       prev.onRegenerate !== next.onRegenerate ||
       prev.onEditMessage !== next.onEditMessage ||
+      prev.onSaveEditMessage !== next.onSaveEditMessage ||
+      prev.onSubmitFeedback !== next.onSubmitFeedback ||
       prev.onEditImage !== next.onEditImage ||
       prev.onDownloadImage !== next.onDownloadImage ||
       prev.onPlayVoice !== next.onPlayVoice ||
@@ -846,8 +1068,12 @@ export function MessageList({
   onSelectPrompt,
   onRegenerate,
   onEditMessage,
+  onSaveEditMessage,
   onEditImage,
   onDownloadImage,
+  feedbackEnabled,
+  feedbackByMessageId,
+  onSubmitFeedback,
   voiceEnabled,
   voicePlayback,
   onPlayVoice,
@@ -864,6 +1090,9 @@ export function MessageList({
   const lastContent = lastMessage?.content;
   const lastStatus = lastMessage?.status;
   const lastSearchStatus = lastMessage?.metadata?.web_search?.status;
+  const lastDocCitationsCount = Array.isArray(lastMessage?.metadata?.document_citations)
+    ? lastMessage.metadata.document_citations.length
+    : 0;
   const lastImageGenStatus = lastMessage?.metadata?.image_generation?.status;
   const lastGeneratedImageId = lastMessage?.metadata?.generated_image?.id;
   const hasFeed = !loading && !(error && messages.length === 0) && messages.length > 0;
@@ -1014,6 +1243,7 @@ export function MessageList({
     lastContent,
     lastStatus,
     lastSearchStatus,
+    lastDocCitationsCount,
     lastImageGenStatus,
     lastGeneratedImageId,
     isStreaming,
@@ -1248,8 +1478,12 @@ export function MessageList({
               retryNotice={retryNotice}
               onRegenerate={onRegenerate}
               onEditMessage={onEditMessage}
+              onSaveEditMessage={onSaveEditMessage}
               onEditImage={onEditImage}
               onDownloadImage={onDownloadImage}
+              feedbackEnabled={feedbackEnabled}
+              feedbackRating={feedbackByMessageId?.[msg.id]}
+              onSubmitFeedback={onSubmitFeedback}
               voiceEnabled={voiceEnabled}
               voicePlayback={voicePlayback}
               onPlayVoice={onPlayVoice}

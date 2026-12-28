@@ -907,6 +907,17 @@ describe('Voice Settings UI (SettingsModal)', () => {
       'english',
       'tamil',
       'tanglish',
+      'hindi',
+      'telugu',
+      'malayalam',
+      'kannada',
+      'bengali',
+      'marathi',
+      'gujarati',
+      'punjabi',
+      'odia',
+      'assamese',
+      'urdu',
     ]);
     expect(autoDetectToggle.checked).toBe(true);
     expect(speedSlider).toHaveAttribute('min', '0.7');
