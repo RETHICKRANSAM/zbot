@@ -561,7 +561,9 @@ describe('api.ts new helpers', () => {
       new Response('# Export', { status: 200, headers: { 'Content-Type': 'text/markdown' } })
     );
     const blob = await exportAccountData('tok-1', 'markdown');
-    expect(blob).toBeInstanceOf(Blob);
+    expect(Object.prototype.toString.call(blob)).toBe('[object Blob]');
+    expect(blob.size).toBe(8);
+    expect(blob.type).toContain('text/markdown');
     expect(fetchMock.mock.calls[2][0]).toContain('/api/account/export?format=markdown');
 
     fetchMock.mockResolvedValueOnce(
