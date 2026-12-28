@@ -99,8 +99,8 @@ Live diagnostics across the deployed Render backend (`https://zbot-backend.onren
 
 ## 6. Remaining Issues & Deployment Actions Required
 
-1. **Changes Not Yet Pushed / Deployed to Render:**
-   - All backend/frontend fixes and `GEMINI_ERROR_DIAGNOSIS.md` are verified locally but **not yet pushed to GitHub (`origin/main`)**, so `https://zbot-backend.onrender.com` is still serving the old commit until pushed and redeployed (**Manual Deploy -> Deploy latest commit** in Render if Blueprint auto-deploy is not enabled, plus updating `LLM_MAX_RETRIES=3`, `LLM_GEMINI_THINKING_LEVEL=off`, `LLM_FIRST_TOKEN_TIMEOUT_SECONDS=10` in Render Environment if needed).
+1. **Fixes Pushed to `origin/main` (`23e7600`) — Pending Render Redeploy:**
+   - All backend/frontend fixes and `GEMINI_ERROR_DIAGNOSIS.md` are **pushed to GitHub (`origin/main` at commit `23e7600`)**, with default `thinking_level=minimal` and `first_token_timeout=5s`, but **not yet deployed on Render** (`https://zbot-backend.onrender.com` is still serving the stale pre-push commit until redeployed via **Manual Deploy -> Deploy latest commit** in Render if Blueprint auto-deploy is not enabled).
 2. **External Upstream Latency / Free-Tier Constraints:**
    - Upstream Google Gemini `gemini-3.5-flash` continues to experience intermittent `503 UNAVAILABLE` / `ReadTimeout` capacity spikes outside application control (now handled cleanly via `10s` first-token failover to `gemini-3.5-flash-lite` or clear user-facing retry alerts).
    - Render Free plan instances sleep after inactivity (~25s+ cold start on first request).

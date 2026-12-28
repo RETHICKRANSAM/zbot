@@ -41,6 +41,17 @@ PREVIEW_SAMPLE_PHRASES: dict[str, str] = {
     "english": "Hello! I'm ready to help you with clear, natural voice responses.",
     "tamil": "வணக்கம்! உங்களுக்குத் தெளிவான குரலில் உதவ நான் தயாராக இருக்கிறேன்.",
     "tanglish": "Vanakkam! Naan ungalukku clear ah, natural ah voice la help panna ready ah irukken.",
+    "hindi": "नमस्ते! मैं आपको स्पष्ट और स्वाभाविक आवाज़ में मदद करने के लिए तैयार हूँ।",
+    "telugu": "నమస్కారం! మీకు స్పష్టమైన మరియు సహజమైన స్వరంతో సహాయం చేయడానికి నేను సిద్ధంగా ఉన్నాను.",
+    "malayalam": "നമസ്കാരം! വ്യക്തവും സ്വാഭാവികവുമായ ശബ്ദത്തിൽ നിങ്ങളെ സഹായിക്കാൻ ഞാൻ തയ്യാറാണ്.",
+    "kannada": "ನಮಸ್ಕಾರ! ನಿಮಗೆ ಸ್ಪಷ್ಟ ಮತ್ತು ಸಹಜ ಧ್ವನಿಯಲ್ಲಿ ಸಹಾಯ ಮಾಡಲು ನಾನು ಸಿದ್ಧನಾಗಿದ್ದೇನೆ.",
+    "bengali": "নমস্কার! স্পষ্ট ও স্বাভাবিক কণ্ঠে আপনাকে সাহায্য করতে আমি প্রস্তুত।",
+    "marathi": "नमस्कार! तुम्हाला स्पष्ट आणि नैसर्गिक आवाजात मदत करण्यासाठी मी तयार आहे.",
+    "gujarati": "નમસ્તે! હું તમને સ્પષ્ટ અને કુદરતી અવાજમાં મદદ કરવા માટે તૈયાર છું.",
+    "punjabi": "ਸਤ ਸ੍ਰੀ ਅਕਾਲ! ਮੈਂ ਤੁਹਾਡੀ ਸਾਫ਼ ਅਤੇ ਕੁਦਰਤੀ ਆਵਾਜ਼ ਵਿੱਚ ਮਦਦ ਕਰਨ ਲਈ ਤਿਆਰ ਹਾਂ।",
+    "odia": "ନମସ୍କାର! ଆପଣଙ୍କୁ ସ୍ପଷ୍ଟ ଏବଂ ସ୍ୱାଭାବିକ ସ୍ୱରରେ ସାହାଯ୍ୟ କରିବାକୁ ମୁଁ ପ୍ରସ୍ତୁତ।",
+    "assamese": "নমস্কাৰ! আপোনাক স্পষ্ট আৰু স্বাভাৱিক কণ্ঠেৰে সহায় কৰিবলৈ মই সাজু।",
+    "urdu": "السلام علیکم! میں واضح اور قدرتی آواز میں آپ کی مدد کرنے کے لیے تیار ہوں۔",
     "auto": "Vanakkam! Hello! I'm ready to help clearly in English, Tamil, or Tanglish.",
 }
 
@@ -144,6 +155,19 @@ _STT_LANG_NAMES: dict[str, str] = {
     "kan": "Kannada",
     "bn": "Bengali",
     "ben": "Bengali",
+    "mr": "Marathi",
+    "mar": "Marathi",
+    "gu": "Gujarati",
+    "guj": "Gujarati",
+    "pa": "Punjabi",
+    "pan": "Punjabi",
+    "or": "Odia",
+    "ori": "Odia",
+    "ory": "Odia",
+    "as": "Assamese",
+    "asm": "Assamese",
+    "ur": "Urdu",
+    "urd": "Urdu",
     "es": "Spanish",
     "spa": "Spanish",
     "fr": "French",
@@ -170,9 +194,25 @@ _SIGNAL_TO_LANGUAGE_NAME: dict[str, str] = {
     "hindi_translit": "Hindi",
     "hindi": "Hindi",
     "telugu_script": "Telugu",
+    "telugu_translit": "Telugu",
     "malayalam_script": "Malayalam",
+    "malayalam_translit": "Malayalam",
     "kannada_script": "Kannada",
+    "kannada_translit": "Kannada",
     "bengali_script": "Bengali",
+    "bengali_translit": "Bengali",
+    "marathi_script": "Marathi",
+    "marathi_translit": "Marathi",
+    "gujarati_script": "Gujarati",
+    "gujarati_translit": "Gujarati",
+    "punjabi_script": "Punjabi",
+    "punjabi_translit": "Punjabi",
+    "odia_script": "Odia",
+    "odia_translit": "Odia",
+    "assamese_script": "Assamese",
+    "assamese_translit": "Assamese",
+    "urdu_script": "Urdu",
+    "urdu_translit": "Urdu",
     "arabic_script": "Arabic",
     "arabic_translit": "Arabic",
     "japanese_script": "Japanese",
@@ -184,6 +224,22 @@ _SIGNAL_TO_LANGUAGE_NAME: dict[str, str] = {
     "german": "German",
     "portuguese": "Portuguese",
     "english": "English",
+}
+
+_TTS_PREF_TO_ISO: dict[str, str] = {
+    "english": "en",
+    "tamil": "ta",
+    "hindi": "hi",
+    "telugu": "te",
+    "malayalam": "ml",
+    "kannada": "kn",
+    "bengali": "bn",
+    "marathi": "mr",
+    "gujarati": "gu",
+    "punjabi": "pa",
+    "odia": "or",
+    "assamese": "as",
+    "urdu": "ur",
 }
 
 _FALLBACK_ISO_MAP: dict[str, str | None] = {
@@ -206,8 +262,42 @@ _FALLBACK_ISO_MAP: dict[str, str | None] = {
     "hi-in": "hi",
     "hi_in": "hi",
     "hindi": "hi",
+    "te": "te",
+    "tel": "te",
+    "telugu": "te",
+    "ml": "ml",
+    "mal": "ml",
+    "malayalam": "ml",
+    "kn": "kn",
+    "kan": "kn",
+    "kannada": "kn",
+    "bn": "bn",
+    "ben": "bn",
+    "bengali": "bn",
+    "bangla": "bn",
+    "mr": "mr",
+    "mar": "mr",
+    "marathi": "mr",
+    "gu": "gu",
+    "guj": "gu",
+    "gujarati": "gu",
+    "pa": "pa",
+    "pan": "pa",
+    "punjabi": "pa",
+    "or": "or",
+    "ori": "or",
+    "ory": "or",
+    "odia": "or",
+    "oriya": "or",
+    "as": "as",
+    "asm": "as",
+    "assamese": "as",
+    "ur": "ur",
+    "urd": "ur",
+    "urdu": "ur",
     "auto": None,
     "tanglish": None,
+    "hinglish": None,
 }
 
 
@@ -270,10 +360,8 @@ def _resolve_tts_language_code(
             return None
         return normalized
 
-    if pref == "english":
-        return "en"
-    if pref == "tamil":
-        return "ta"
+    if pref in _TTS_PREF_TO_ISO:
+        return _TTS_PREF_TO_ISO[pref]
     return None
 
 

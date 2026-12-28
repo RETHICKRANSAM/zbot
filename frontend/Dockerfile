@@ -12,8 +12,8 @@ ENV VITE_SUPABASE_URL=$VITE_SUPABASE_URL \
     VITE_API_BASE_URL=$VITE_API_BASE_URL \
     VITE_BASE_PATH=$VITE_BASE_PATH
 
-COPY package.json package-lock.json* ./
-RUN npm install
+COPY package.json package-lock.json ./
+RUN npm ci
 
 COPY . .
 RUN npm run build

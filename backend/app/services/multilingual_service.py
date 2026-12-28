@@ -7,15 +7,44 @@ from typing import Any
 # Unicode script detectors for exact non-Latin script recognition
 _SCRIPT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("tamil_script", re.compile(r"[\u0B80-\u0BFF]")),
-    ("hindi_script", re.compile(r"[\u0900-\u097F]")),
     ("telugu_script", re.compile(r"[\u0C00-\u0C7F]")),
     ("malayalam_script", re.compile(r"[\u0D00-\u0D7F]")),
     ("kannada_script", re.compile(r"[\u0C80-\u0CFF]")),
+    ("gujarati_script", re.compile(r"[\u0A80-\u0AFF]")),
+    ("punjabi_script", re.compile(r"[\u0A00-\u0A7F]")),
+    ("odia_script", re.compile(r"[\u0B00-\u0B7F]")),
     ("bengali_script", re.compile(r"[\u0980-\u09FF]")),
+    ("hindi_script", re.compile(r"[\u0900-\u0963\u0966-\u097F]")),
     ("arabic_script", re.compile(r"[\u0600-\u06FF]")),
     ("japanese_script", re.compile(r"[\u3040-\u30FF]")),
     ("korean_script", re.compile(r"[\uAC00-\uD7AF\u1100-\u11FF]")),
     ("chinese_script", re.compile(r"[\u4E00-\u9FFF]")),
+)
+
+# Disambiguators for scripts shared by multiple requested languages
+# Marathi shares Devanagari (\u0900-\u097F) with Hindi.
+_MARATHI_SCRIPT_CUE_PATTERN = re.compile(
+    r"(?:\u0933|"
+    r"(?:^|[\s.,!?;:\"'()\-])"
+    r"(?:आहे|आहेत|नाही|मला|तुला|तुम्ही|तुम्हाला|कसे|कसा|कशी|काय|सांगा|मराठी|"
+    r"मराठीत|झाले|झाला|आणि|माझे|माझी|तुझे|घ्या|द्या|म्हणजे|छान|करायचे|समजावून)"
+    r"(?=$|[\s.,!?;:\"'()\-।]))"
+)
+
+# Assamese shares Bengali-Assamese script (\u0980-\u09FF) with Bengali; \u09F0 (ৰ) and \u09F1 (ৱ) are Assamese-only.
+_ASSAMESE_SCRIPT_CUE_PATTERN = re.compile(
+    r"(?:[\u09F0\u09F1]|"
+    r"(?:^|[\s.,!?;:\"'()\-])"
+    r"(?:মই|আপুনি|কেনে|অসমীয়া|অসমীয়াত|কওক|বুজাওক|নাই|কিয়|আছে|কেনে\s+আছা)"
+    r"(?=$|[\s.,!?;:\"'()\-।]))"
+)
+
+# Urdu shares Perso-Arabic script (\u0600-\u06FF) with Arabic; extended Nastaliq letters + core words disambiguate cleanly.
+_URDU_SCRIPT_CUE_PATTERN = re.compile(
+    r"(?:[\u0679\u0688\u0691\u06BA\u06BE\u06C1\u06D2\u06D3\u067E\u0686\u0698\u06AF\u06CC\u06A9]|"
+    r"(?:^|[\s.,!?;:\"'()\-،؟])"
+    r"(?:اردو|میں|ہے|ہیں|کیا|کیسے|مجھے|آپ|نہیں|شکریہ|بتائیں|سمجھائیں|اور|مہربانی)"
+    r"(?=$|[\s.,!?;:\"'()\-،؟]))"
 )
 
 # Core distinctive Tanglish lexicon and contextual particle pairs (avoids bare la/da/pa/ah/ama false positives)
@@ -99,6 +128,96 @@ _ARABIC_ROMANIZED_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Distinctive Latin-script transliteration cues for the remaining requested Indic/Urdu languages
+# (carefully chosen to avoid English, Tanglish, and Hinglish false-positive overlaps).
+_INDIC_URDU_TRANSLIT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "telugu_translit",
+        re.compile(
+            r"\b(?:naaku|cheppu|cheppandi|ela\s+undi|ardham|kavali|ledhu|emiti|"
+            r"cheyandi|cheyyi|choodandi|dhanyavadalu|telugu\s+lo|meeru|nenu|"
+            r"ikkada|akkada|evaru|epudu|ekkada|bagunnara|namaskaram)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "malayalam_translit",
+        re.compile(
+            r"\b(?:enikku|eniku|parayu|parayoo|engane|enthannu|enthanu|manasilayilla|"
+            r"manasilayi|sukhamano|malayalam\s+il|cheyyamo|cheyyuka|njan|ningal|"
+            r"ivide|avide|evide|eppol|kurachu)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "kannada_translit",
+        re.compile(
+            r"\b(?:nanage|nanu|heli|helu|hegiddira|hege|gottu|gottilla|beku|beda|"
+            r"maadi|maadu|kannada\s+dalli|dhanyavadagalu|namaskara|nimage|neevu|"
+            r"illi|alli|elli|yaake|arthavaythu|arthagilla)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "bengali_translit",
+        re.compile(
+            r"\b(?:amar|tomar|apnar|kemon|achen|acho|korun|koro|bolun|bujhiye|"
+            r"bujhlam|kibhabe|ki\s+bhabe|keno|kothay|dhonnobad|nomoshkar|"
+            r"bangla\s+te|bhalo|parbona|shekhao|shekhan|dorkar|shudhu)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "marathi_translit",
+        re.compile(
+            r"\b(?:mala|tula|tumhala|tumhi|aahe|aahet|ahe|sanga|sangaa|"
+            r"marathi\s+madhe|mhanje|zhala|zala|karaycha|krupaya|chhaan|shika)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "gujarati_translit",
+        re.compile(
+            r"\b(?:tamne|tame|chhe|nathi|kem\s+chho|kem\s+cho|samjavo|shikhvo|"
+            r"gujarati\s+ma|aabhar|majama|kyare|karvu)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "punjabi_translit",
+        re.compile(
+            r"\b(?:mainu|tuhanu|tusi|dasso|kiddan|kiven|kiwen|sat\s+sri\s+akal|"
+            r"punjabi\s+vich|vadiya|changa|kithe|kadon)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "odia_translit",
+        re.compile(
+            r"\b(?:mote\s+kuha|kuhantu|kemiti|achanti|achhi|odia\s+re|oriya\s+re|"
+            r"dhanyabad|bujhau|karantu|kouthi|kebe|kahinki)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "assamese_translit",
+        re.compile(
+            r"\b(?:axomiya|oxomiya|assamese\s+ot|apuni|kene\s+ase|kene\s+asa|"
+            r"kouk|korok|bujai\s+diya|xikauk|dhonyobad|nomoskar|ketiya|kiyo)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "urdu_translit",
+        re.compile(
+            r"\b(?:urdu\s+mein|assalamu\s+alaikum|meharbani|batayein|samjhayein|"
+            r"zyada|zaroor|jazakallah|alhamdulillah|khuda\s+hafiz|allah\s+hafiz|"
+            r"aapka|aapki)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
 _ENGLISH_LEXICAL_PATTERN = re.compile(
     r"\b("
     r"the|is|are|was|were|what|how|why|when|where|which|who|explain|write|create|help|with|my|"
@@ -154,6 +273,12 @@ _EXPLICIT_TARGET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Malayalam", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+malayalam\b|മലയാളത്തിൽ", re.IGNORECASE)),
     ("Kannada", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+kannada\b|ಕನ್ನಡದಲ್ಲಿ", re.IGNORECASE)),
     ("Bengali", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+(?:bengali|bangla)\b|বাংলায়", re.IGNORECASE)),
+    ("Marathi", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+marathi\b|\bmarathi(?:\s+|-)+madhe\b|मराठीत|मराठी\s+मध्ये", re.IGNORECASE)),
+    ("Gujarati", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+gujarati\b|\bgujarati(?:\s+|-)+ma\b|ગુજરાતીમાં", re.IGNORECASE)),
+    ("Punjabi", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+punjabi\b|\bpunjabi(?:\s+|-)+vich\b|ਪੰਜਾਬੀ\s+ਵਿੱਚ", re.IGNORECASE)),
+    ("Odia", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+(?:odia|oriya)\b|\b(?:odia|oriya)(?:\s+|-)+re\b|ଓଡ଼ିଆରେ", re.IGNORECASE)),
+    ("Assamese", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+(?:assamese|axomiya)\b|\bassamese(?:\s+|-)+ot\b|অসমীয়াত", re.IGNORECASE)),
+    ("Urdu", re.compile(rf"\b{_TARGET_VERB_PREFIX}\s+urdu\b|\burdu(?:\s+|-)+mein\b|اردو\s+میں", re.IGNORECASE)),
     ("Spanish", re.compile(rf"\b(?:{_TARGET_VERB_PREFIX}|en)\s+(?:spanish|español|espanol)\b", re.IGNORECASE)),
     ("French", re.compile(rf"\b(?:{_TARGET_VERB_PREFIX}|en)\s+(?:french|français|francais)\b", re.IGNORECASE)),
     ("German", re.compile(rf"\b(?:{_TARGET_VERB_PREFIX}|auf)\s+(?:german|deutsch)\b", re.IGNORECASE)),
@@ -186,6 +311,15 @@ MULTILINGUAL_GREETING_PATTERN = re.compile(
     r"^\s*(?:"
     r"vanakkam|nandri|nanri|eppadi\s+irukeenga|eppadi\s+iruka|"
     r"namaste|namaskar|kaise\s+ho|kaise\s+hain|kya\s+haal\s+hai|shukriya|dhanyawad|"
+    r"namaskaram|bagunnara|dhanyavadalu|"
+    r"sukhamano|nandi|"
+    r"namaskara|hegiddira|dhanyavadagalu|"
+    r"nomoshkar|kemon\s+achen|kemon\s+acho|dhonnobad|"
+    r"kem\s+chho|kem\s+cho|aabhar|"
+    r"sat\s+sri\s+akal|kiddan|"
+    r"dhanyabad|kemiti\s+achanti|"
+    r"nomoskar|dhonyobad|kene\s+ase|"
+    r"assalamu\s+alaikum|khuda\s+hafiz|allah\s+hafiz|meharbani|"
     r"hola|buenos\s+d[ií]as|buenas\s+tardes|buenas\s+noches|gracias|qu[eé]\s+tal|"
     r"bonjour|salut|bonsoir|merci|comment\s+[çc]a\s+va|"
     r"hallo|guten\s+tag|guten\s+morgen|danke|wie\s+geht'?s|"
@@ -194,6 +328,15 @@ MULTILINGUAL_GREETING_PATTERN = re.compile(
     r"marhaba|ahlan|salam|shukran|"
     r"வணக்கம்|நன்றி|எப்படி\s+இருக்கீங்க|"
     r"नमस्ते|नमस्कार|धन्यवाद|कैसे\s+हो|"
+    r"నమస్కారం|ధన్యవాదాలు|"
+    r"നമസ്കാരം|നന്ദി|"
+    r"ನಮಸ್ಕಾರ|ಧನ್ಯವಾದಗಳು|"
+    r"নমস্কার|ধন্যবাদ|"
+    r"નમસ્તે|આભાર|"
+    r"ਸਤ\s+ਸ੍ਰੀ\s+ਅਕਾਲ|ਧੰਨਵਾਦ|"
+    r"ନମସ୍କାର|ଧନ୍ୟବାଦ|"
+    r"নমস্কাৰ|ধন্যবাদ|"
+    r"السلام\s+علیکم|آداب|شکریہ|"
     r"مرحبا|أهلا|شكرا|السلام\s+عليكم|"
     r"こんにちは|こんばんは|ありがとう|おはよう|"
     r"안녕하세요|감사합니다|"
@@ -224,10 +367,12 @@ MULTILINGUAL_REALTIME_PATTERN = re.compile(
 
 MULTILINGUAL_CORE_SYSTEM_INSTRUCTIONS = (
     "\n\nMultilingual, Transliteration & Code-Switching Intelligence:\n"
-    "- Understand and respond naturally across all supported languages (English, Tamil, Hindi, Telugu, Malayalam, "
-    "Kannada, Bengali, Spanish, French, German, Arabic, Chinese, Japanese, Korean, Portuguese, Tagalog, and others).\n"
-    "- Seamlessly understand both native scripts (e.g., Tamil தமிழ், Devanagari हिन्दी, Arabic العربية, CJK) and Latin-script "
-    "transliterations (e.g., 'Enakku Python kathukodu', 'Mujhe Python sikhao').\n"
+    "- Understand and respond naturally across all 15 primary supported languages (English, Tamil, Tanglish, Hindi, "
+    "Hinglish, Telugu, Malayalam, Kannada, Bengali, Marathi, Gujarati, Punjabi, Odia, Assamese, Urdu) plus Spanish, "
+    "French, German, Arabic, Chinese, Japanese, Korean, Portuguese, Tagalog, and others.\n"
+    "- Seamlessly understand both native scripts (e.g., Tamil தமிழ், Devanagari हिन्दी/मराठी, Telugu తెలుగు, Malayalam മലയാളം, "
+    "Kannada ಕನ್ನಡ, Bengali বাংলা, Gujarati ગુજરાતી, Gurmukhi ਪੰਜਾਬੀ, Odia ଓଡ଼ିଆ, Assamese অসমীয়া, Urdu اردو, Arabic العربية, CJK) "
+    "and Latin-script transliterations (e.g., 'Enakku Python kathukodu', 'Mujhe Python sikhao').\n"
     "- Seamlessly understand sentence-level code-switching and mixed languages (Tanglish, Hinglish, Spanglish, Taglish, "
     "Tamil-English, Hindi-English, or three-language mixtures) plus regional phrasing and informal grammar—never treat mixed "
     "speech as errors or lecture the user on grammar.\n"
@@ -331,6 +476,27 @@ _ISO_LANGUAGE_ALIASES: dict[str, str | None] = {
     "ben": "bn",
     "bengali": "bn",
     "bangla": "bn",
+    "mr": "mr",
+    "mar": "mr",
+    "marathi": "mr",
+    "gu": "gu",
+    "guj": "gu",
+    "gujarati": "gu",
+    "pa": "pa",
+    "pan": "pa",
+    "punjabi": "pa",
+    "or": "or",
+    "ori": "or",
+    "ory": "or",
+    "odia": "or",
+    "oriya": "or",
+    "as": "as",
+    "asm": "as",
+    "assamese": "as",
+    "axomiya": "as",
+    "ur": "ur",
+    "urd": "ur",
+    "urdu": "ur",
     "es": "es",
     "spa": "es",
     "spanish": "es",
@@ -443,6 +609,56 @@ def build_voice_style_guidance(target_style: str, *, explicit_override: bool = F
             "Respond in clear, natural conversational Hindi (or natural Hinglish when the user mixes English) "
             "while keeping standard English technical and programming terms intact."
         )
+    elif normalized in {"telugu", "telugu_script", "telugu_english", "telugu_translit"}:
+        style_line = (
+            "Respond in clear, natural conversational spoken Telugu (తెలుగు), "
+            "keeping standard English technical and programming terms intact."
+        )
+    elif normalized in {"malayalam", "malayalam_script", "malayalam_english", "malayalam_translit"}:
+        style_line = (
+            "Respond in clear, natural conversational spoken Malayalam (മലയാളം), "
+            "keeping standard English technical and programming terms intact."
+        )
+    elif normalized in {"kannada", "kannada_script", "kannada_english", "kannada_translit"}:
+        style_line = (
+            "Respond in clear, natural conversational spoken Kannada (ಕನ್ನಡ), "
+            "keeping standard English technical and programming terms intact."
+        )
+    elif normalized in {"bengali", "bengali_script", "bengali_english", "bengali_translit"}:
+        style_line = (
+            "Respond in clear, natural conversational spoken Bengali (বাংলা), "
+            "keeping standard English technical and programming terms intact."
+        )
+    elif normalized in {"marathi", "marathi_script", "marathi_english", "marathi_translit"}:
+        style_line = (
+            "Respond in clear, natural conversational spoken Marathi (मराठी), "
+            "keeping standard English technical and programming terms intact."
+        )
+    elif normalized in {"gujarati", "gujarati_script", "gujarati_english", "gujarati_translit"}:
+        style_line = (
+            "Respond in clear, natural conversational spoken Gujarati (ગુજરાતી), "
+            "keeping standard English technical and programming terms intact."
+        )
+    elif normalized in {"punjabi", "punjabi_script", "punjabi_english", "punjabi_translit"}:
+        style_line = (
+            "Respond in clear, natural conversational spoken Punjabi (ਪੰਜਾਬੀ), "
+            "keeping standard English technical and programming terms intact."
+        )
+    elif normalized in {"odia", "odia_script", "odia_english", "odia_translit"}:
+        style_line = (
+            "Respond in clear, natural conversational spoken Odia (ଓଡ଼ିଆ), "
+            "keeping standard English technical and programming terms intact."
+        )
+    elif normalized in {"assamese", "assamese_script", "assamese_english", "assamese_translit"}:
+        style_line = (
+            "Respond in clear, natural conversational spoken Assamese (অসমীয়া), "
+            "keeping standard English technical and programming terms intact."
+        )
+    elif normalized in {"urdu", "urdu_script", "urdu_english", "urdu_translit"}:
+        style_line = (
+            "Respond in clear, natural conversational spoken Urdu (اردو), "
+            "keeping standard English technical and programming terms intact."
+        )
     elif normalized == "english":
         style_line = (
             "Respond in clear, natural neutral Indian English phrasing — warm, crisp, and globally understandable "
@@ -484,8 +700,15 @@ def analyze_message_style(text: str) -> tuple[tuple[str, ...], str, bool, bool]:
 
     for script_name, pat in _SCRIPT_PATTERNS:
         if pat.search(cleaned):
-            scripts_found.append(script_name)
-            signals.append(script_name)
+            resolved_script = script_name
+            if script_name == "hindi_script" and _MARATHI_SCRIPT_CUE_PATTERN.search(cleaned):
+                resolved_script = "marathi_script"
+            elif script_name == "bengali_script" and _ASSAMESE_SCRIPT_CUE_PATTERN.search(cleaned):
+                resolved_script = "assamese_script"
+            elif script_name == "arabic_script" and _URDU_SCRIPT_CUE_PATTERN.search(cleaned):
+                resolved_script = "urdu_script"
+            scripts_found.append(resolved_script)
+            signals.append(resolved_script)
 
     has_latin = bool(re.search(r"[A-Za-z]", cleaned))
     tanglish_hit = bool(_TANGLISH_STRONG_PATTERN.search(cleaned))
@@ -496,6 +719,9 @@ def analyze_message_style(text: str) -> tuple[tuple[str, ...], str, bool, bool]:
     german_hit = bool(_GERMAN_PATTERN.search(cleaned))
     portuguese_hit = bool(_PORTUGUESE_PATTERN.search(cleaned))
     arabic_roman_hit = bool(_ARABIC_ROMANIZED_PATTERN.search(cleaned))
+    indic_urdu_translit_hits: list[str] = [
+        sig_name for sig_name, pat in _INDIC_URDU_TRANSLIT_PATTERNS if pat.search(cleaned)
+    ]
     english_hit = bool(_ENGLISH_LEXICAL_PATTERN.search(cleaned))
 
     if tanglish_hit:
@@ -514,6 +740,7 @@ def analyze_message_style(text: str) -> tuple[tuple[str, ...], str, bool, bool]:
         signals.append("portuguese")
     if arabic_roman_hit:
         signals.append("arabic_translit")
+    signals.extend(indic_urdu_translit_hits)
     if english_hit and has_latin:
         signals.append("english")
 
@@ -525,7 +752,7 @@ def analyze_message_style(text: str) -> tuple[tuple[str, ...], str, bool, bool]:
     non_english_families = list(
         dict.fromkeys(s.replace("_script", "").replace("_translit", "") for s in non_english_signals)
     )
-    is_transliterated = tanglish_hit or hinglish_hit or arabic_roman_hit
+    is_transliterated = tanglish_hit or hinglish_hit or arabic_roman_hit or bool(indic_urdu_translit_hits)
 
     # Count distinct language families present
     has_non_latin = len(scripts_found) > 0
@@ -546,12 +773,9 @@ def analyze_message_style(text: str) -> tuple[tuple[str, ...], str, bool, bool]:
         style_label = "hinglish"
     elif taglish_hit:
         style_label = "taglish"
-    elif "tamil_script" in scripts_found and has_latin:
-        style_label = "tamil_english"
-    elif "hindi_script" in scripts_found and has_latin:
-        style_label = "hindi_english"
-    elif "arabic_script" in scripts_found and has_latin:
-        style_label = "arabic_english"
+    elif len(scripts_found) == 1 and has_latin:
+        family = scripts_found[0].replace("_script", "")
+        style_label = f"{family}_english"
     elif spanish_hit and english_hit:
         style_label = "spanglish"
     elif len(non_english_signals) == 1:
@@ -559,7 +783,7 @@ def analyze_message_style(text: str) -> tuple[tuple[str, ...], str, bool, bool]:
     else:
         style_label = "english"
 
-    if style_label in {"tamil_english", "hindi_english", "arabic_english"} and "english" not in unique_signals:
+    if style_label.endswith("_english") and "english" not in unique_signals:
         unique_signals = (*unique_signals, "english")
 
     return unique_signals or ("english",), style_label, is_code_switched, is_transliterated

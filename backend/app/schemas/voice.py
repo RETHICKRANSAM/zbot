@@ -7,11 +7,42 @@ from pydantic import BaseModel, Field, field_validator
 
 _SAFE_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 _LANGUAGE_CODE_PATTERN = re.compile(r"^[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{2,8})?$")
-_NAMED_LANGUAGE_PREFERENCES = frozenset({"auto", "english", "tamil", "tanglish", "hindi"})
-
 DEFAULT_CURATED_VOICE_ID = "Xb7hH8MSUJpSbSDYk0k2"
-SUPPORTED_VOICE_LANGUAGES: tuple[str, ...] = ("auto", "english", "tamil", "tanglish")
-VoiceLanguagePreference = Literal["auto", "english", "tamil", "tanglish"]
+SUPPORTED_VOICE_LANGUAGES: tuple[str, ...] = (
+    "auto",
+    "english",
+    "tamil",
+    "tanglish",
+    "hindi",
+    "telugu",
+    "malayalam",
+    "kannada",
+    "bengali",
+    "marathi",
+    "gujarati",
+    "punjabi",
+    "odia",
+    "assamese",
+    "urdu",
+)
+_NAMED_LANGUAGE_PREFERENCES = frozenset(SUPPORTED_VOICE_LANGUAGES)
+VoiceLanguagePreference = Literal[
+    "auto",
+    "english",
+    "tamil",
+    "tanglish",
+    "hindi",
+    "telugu",
+    "malayalam",
+    "kannada",
+    "bengali",
+    "marathi",
+    "gujarati",
+    "punjabi",
+    "odia",
+    "assamese",
+    "urdu",
+]
 
 # Verified 200-OK ElevenLabs premade voices (see #81 live probe; excludes 402 paid-only & broken IDs).
 CURATED_PREMADE_VOICES: tuple[dict[str, Any], ...] = (
