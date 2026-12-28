@@ -15,8 +15,9 @@ from app.auth.dependencies import AuthenticatedUser
 from app.config import ResolvedProvider, Settings
 from app.db.supabase_client import SupabaseUserDB
 from app.middleware.errors import AppError
-from app.schemas.models import ChatStreamRequest, UserModelSettings
+from app.schemas.models import ChatEditRequest, ChatStreamRequest, UserModelSettings
 from app.schemas.voice import DEFAULT_CURATED_VOICE_ID, SUPPORTED_VOICE_LANGUAGES
+from app.services.document_service import DocumentService, format_documents_prompt_block
 from app.services.image_service import GeminiImageService, is_image_generation_request
 from app.services.image_storage_service import ImageStorageService
 from app.services.llm_service import (
@@ -26,6 +27,7 @@ from app.services.llm_service import (
     is_contextual_followup,
     should_use_google_search,
 )
+from app.services.memory_service import MemoryService, format_memories_prompt_block
 from app.services.multilingual_service import (
     analyze_multilingual_turn,
     build_voice_style_guidance,
@@ -51,6 +53,7 @@ def _build_assistant_metadata(
     *,
     web_search: dict[str, Any] | None = None,
     generated_image: dict[str, Any] | None = None,
+    document_citations: list[dict[str, Any]] | None = None,
     error_info: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     meta: dict[str, Any] = {}
@@ -60,6 +63,8 @@ def _build_assistant_metadata(
         meta["web_search"] = web_search
     if generated_image is not None:
         meta["generated_image"] = generated_image
+    if document_citations:
+        meta["document_citations"] = document_citations
     if error_info is not None:
         meta.update(error_info)
     return meta or None
@@ -151,6 +156,7 @@ class ActiveStreamEntry:
     status: str = "streaming"
     finalized: bool = False
     web_search_meta: dict[str, Any] | None = None
+    document_citations: list[dict[str, Any]] | None = None
     model: str | None = None
     initial_model: str | None = None
     client_message_id: str | None = None
@@ -440,6 +446,8 @@ class ChatService:
         web_search_service: TavilySearchService | None = None,
         image_service: GeminiImageService | None = None,
         image_storage: ImageStorageService | None = None,
+        memory_service: MemoryService | None = None,
+        document_service: DocumentService | None = None,
     ) -> None:
         self.settings = settings
         self.db = db
@@ -447,6 +455,364 @@ class ChatService:
         self.web_search_service = web_search_service
         self.image_service = image_service
         self.image_storage = image_storage
+        self.memory_service = memory_service
+        self.document_service = document_service
+
+    async def _retrieve_chat_context(
+        self,
+        user: AuthenticatedUser,
+        query: str,
+        *,
+        user_wants_memory: bool,
+        enable_rag: bool,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """Retrieve optional memory and document RAG context in parallel; never raise on failures."""
+
+        async def _fetch_memories() -> list[dict[str, Any]]:
+            if not (self.settings.feature_memory and self.memory_service is not None and user_wants_memory):
+                return []
+            try:
+                return await self.memory_service.safe_retrieve_for_chat(user, query)
+            except Exception as exc:
+                logger.warning("Memory retrieval skipped unexpectedly (%s)", type(exc).__name__)
+                return []
+
+        async def _fetch_documents() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+            if not (self.settings.feature_documents and self.document_service is not None and enable_rag):
+                return [], []
+            try:
+                docs = await self.document_service.list_documents(user, limit=50)
+                if not any(d.get("status") == "ready" for d in docs):
+                    return [], []
+                return await self.document_service.safe_search_for_chat(user, query)
+            except Exception as exc:
+                logger.warning("Document RAG retrieval skipped unexpectedly (%s)", type(exc).__name__)
+                return [], []
+
+        memories, (doc_matches, doc_citations) = await asyncio.gather(
+            _fetch_memories(),
+            _fetch_documents(),
+        )
+        return memories, doc_matches, doc_citations
+
+    async def _build_prepared_turn(
+        self,
+        *,
+        user: AuthenticatedUser,
+        profile: dict[str, Any],
+        conversation: dict[str, Any],
+        existing_messages: list[dict[str, Any]],
+        user_message: dict[str, Any] | None,
+        retry_assistant_message: dict[str, Any] | None,
+        model_overrides: UserModelSettings | None,
+        request_web_search: bool | None,
+        voice_mode: bool,
+        voice_language: str | None,
+        stt_language_code: str | None,
+        stt_language_probability: float | None,
+        client_message_id: str | None,
+        reserve_pending_key: bool,
+    ) -> dict[str, Any]:
+        conversation_id = str(conversation["id"])
+        provider, model, temperature, max_tokens, system_prompt = resolve_effective_model_config(
+            settings=self.settings,
+            profile=profile,
+            overrides=model_overrides,
+        )
+        retry_assistant_id = str(retry_assistant_message["id"]) if retry_assistant_message is not None else None
+        # Exclude error rows and orphan/crashed streaming rows so stale incomplete turns never poison context.
+        window = self.settings.llm_context_window_messages
+        usable_history = [
+            m
+            for m in existing_messages
+            if m["role"] in {"user", "assistant"}
+            and str(m.get("id")) != retry_assistant_id
+            and str(m.get("content") or "").strip()
+            and m.get("status") not in {"error", "streaming"}
+        ][-window:]
+
+        latest_user_prompt = ""
+        for m in reversed(usable_history):
+            if m["role"] == "user":
+                latest_user_prompt = str(m["content"])
+                break
+
+        prior_assistant_text = ""
+        for m in reversed(usable_history[:-1]):
+            if m["role"] == "assistant":
+                prior_assistant_text = str(m.get("content") or "")
+                break
+
+        has_prior_turns = any(m["role"] == "assistant" for m in usable_history[:-1])
+        is_followup = is_contextual_followup(latest_user_prompt, prior_assistant_text)
+
+        filtered_history = usable_history
+        effective_system_prompt = system_prompt
+        if has_prior_turns and not is_followup:
+            effective_system_prompt = system_prompt + TOPIC_SHIFT_SYSTEM_ADDENDUM
+            kept: list[dict[str, Any]] = []
+            idx = 0
+            last_idx = len(usable_history) - 1
+            while idx < len(usable_history):
+                msg = usable_history[idx]
+                if idx == last_idx:
+                    kept.append(msg)
+                    idx += 1
+                    continue
+                if (
+                    msg["role"] == "user"
+                    and idx + 1 < last_idx
+                    and usable_history[idx + 1]["role"] == "assistant"
+                    and isinstance((usable_history[idx + 1].get("metadata") or {}).get("web_search"), dict)
+                    and usable_history[idx + 1]["metadata"]["web_search"].get("status") == "grounded"
+                ):
+                    idx += 2
+                    continue
+                if (
+                    msg["role"] == "assistant"
+                    and isinstance((msg.get("metadata") or {}).get("web_search"), dict)
+                    and msg["metadata"]["web_search"].get("status") == "grounded"
+                ):
+                    idx += 1
+                    continue
+                kept.append(msg)
+                idx += 1
+            filtered_history = kept
+
+        voice_cfg = resolve_effective_voice_config(
+            settings=self.settings,
+            profile=profile,
+            request_voice_language=voice_language,
+        )
+        lang_profile = analyze_multilingual_turn(latest_user_prompt, filtered_history)
+
+        voice_detected_style = lang_profile.style_label
+        if (
+            voice_mode
+            and voice_cfg.voice_auto_detect
+            and not lang_profile.preferred_response_language
+            and (stt_language_code is not None or stt_language_probability is not None)
+        ):
+            voice_detected_style, _ = classify_voice_transcript(
+                latest_user_prompt,
+                stt_language_code=stt_language_code,
+                stt_probability=stt_language_probability,
+            )
+
+        is_custom_system_override = system_prompt != self.settings.llm_default_system_prompt
+        needs_multilingual_guidance = (
+            lang_profile.style_label != "english"
+            or voice_detected_style != "english"
+            or lang_profile.switched_language
+            or bool(lang_profile.preferred_response_language)
+        )
+        if not is_custom_system_override or needs_multilingual_guidance:
+            effective_system_prompt = f"{effective_system_prompt}{lang_profile.to_system_guidance()}"
+
+        if voice_mode:
+            if lang_profile.preferred_response_language:
+                target_voice_style = lang_profile.preferred_response_language.lower()
+                explicit_override = True
+            elif voice_cfg.voice_language != "auto":
+                target_voice_style = voice_cfg.voice_language
+                explicit_override = True
+            elif voice_cfg.voice_auto_detect:
+                target_voice_style = voice_detected_style
+                explicit_override = False
+            else:
+                target_voice_style = (
+                    lang_profile.style_label if lang_profile.style_label != "english" else "english"
+                )
+                explicit_override = False
+
+            effective_system_prompt = (
+                f"{effective_system_prompt}"
+                f"{build_voice_style_guidance(target_voice_style, explicit_override=explicit_override)}"
+            )
+
+        is_image_intent = bool(
+            self.settings.feature_image_generation
+            and self.image_service is not None
+            and self.image_storage is not None
+            and is_image_generation_request(latest_user_prompt)
+        )
+
+        profile_settings = profile.get("settings") if isinstance(profile.get("settings"), dict) else {}
+        memory_pref = profile_settings.get("memory_enabled")
+        user_wants_memory = True if memory_pref is None else bool(memory_pref)
+        if model_overrides is not None and model_overrides.memory_enabled is not None:
+            user_wants_memory = bool(model_overrides.memory_enabled)
+
+        document_citations: list[dict[str, Any]] = []
+        if not is_image_intent and latest_user_prompt.strip():
+            memories, doc_matches, document_citations = await self._retrieve_chat_context(
+                user,
+                latest_user_prompt,
+                user_wants_memory=user_wants_memory,
+                enable_rag=True,
+            )
+            if memories:
+                mem_block = format_memories_prompt_block(memories)
+                if mem_block:
+                    effective_system_prompt = f"{effective_system_prompt}{mem_block}"
+            if doc_matches:
+                doc_block = format_documents_prompt_block(doc_matches)
+                if doc_block:
+                    effective_system_prompt = f"{effective_system_prompt}{doc_block}"
+
+        llm_messages: list[dict[str, str]] = [{"role": "system", "content": effective_system_prompt}]
+        for m in filtered_history:
+            llm_messages.append({"role": m["role"], "content": m["content"]})
+
+        placeholder_model = self.settings.image_model if is_image_intent else model
+        assistant_meta = _build_assistant_metadata(
+            client_message_id,
+            document_citations=document_citations or None,
+        )
+        if retry_assistant_message is not None:
+            assistant_placeholder = await self.db.update_message(
+                user,
+                str(retry_assistant_message["id"]),
+                {
+                    "content": "",
+                    "status": "streaming",
+                    "model": placeholder_model,
+                    "metadata": assistant_meta or {},
+                },
+            )
+        else:
+            assistant_placeholder = await self.db.create_message(
+                user,
+                conversation_id=conversation_id,
+                role="assistant",
+                content="",
+                status="streaming",
+                model=placeholder_model,
+                metadata=assistant_meta,
+            )
+
+        web_search_pref = profile_settings.get("web_search_enabled")
+        user_wants_search = True if web_search_pref is None else bool(web_search_pref)
+        if request_web_search is not None:
+            user_wants_search = request_web_search
+
+        web_search_provider = self.settings.web_search_provider.strip().lower()
+        use_tavily = web_search_provider == "tavily"
+        enable_web_search = bool(
+            not is_image_intent
+            and self.settings.feature_web_search
+            and user_wants_search
+            and (use_tavily or provider.id == "gemini")
+        )
+
+        prior_used_search = False
+        for m in reversed(usable_history):
+            if m["role"] == "assistant":
+                ws = (m.get("metadata") or {}).get("web_search")
+                if isinstance(ws, dict) and ws.get("status") == "grounded":
+                    prior_used_search = True
+                break
+
+        if reserve_pending_key:
+            active_streams.reserve_pending(user.id, conversation_id, str(assistant_placeholder["id"]))
+
+        return {
+            "conversation": conversation,
+            "user_message": user_message,
+            "assistant_message": assistant_placeholder,
+            "provider": provider,
+            "model": placeholder_model,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "llm_messages": llm_messages,
+            "enable_web_search": enable_web_search,
+            "use_tavily": bool(use_tavily and enable_web_search),
+            "prior_used_search": prior_used_search,
+            "latest_user_prompt": latest_user_prompt,
+            "is_image_generation": is_image_intent,
+            "client_message_id": client_message_id,
+            "document_citations": document_citations or None,
+        }
+
+    async def edit_and_prepare_turn(
+        self,
+        user: AuthenticatedUser,
+        req: ChatEditRequest,
+    ) -> dict[str, Any]:
+        """Update an existing user message, delete subsequent messages, and prepare regeneration in-place."""
+        cleaned_content = (req.content or "").strip()
+        if not cleaned_content:
+            raise AppError(status_code=422, code="empty_message", message="Message content cannot be empty.")
+
+        conversation_id = str(req.conversation_id)
+        target_message_id = str(req.message_id)
+
+        if active_streams.is_conversation_busy(user.id, conversation_id):
+            raise AppError(
+                status_code=409,
+                code="stream_in_progress",
+                message="A response is already being generated for this conversation.",
+            )
+        active_streams.begin_prepare(user.id, conversation_id)
+        try:
+            profile, conversation, existing_messages = await asyncio.gather(
+                self.db.get_or_create_profile(user),
+                self.db.get_conversation(user, conversation_id),
+                self.db.list_messages(user, conversation_id, limit=200),
+            )
+
+            target_idx: int | None = None
+            for idx, msg in enumerate(existing_messages):
+                if str(msg["id"]) == target_message_id:
+                    target_idx = idx
+                    break
+            if target_idx is None:
+                raise AppError(status_code=404, code="not_found", message="Message not found.")
+
+            target_msg = existing_messages[target_idx]
+            if target_msg.get("role") != "user":
+                raise AppError(
+                    status_code=400,
+                    code="invalid_edit_target",
+                    message="Only user messages can be edited.",
+                )
+
+            subsequent = existing_messages[target_idx + 1 :]
+            if subsequent:
+                first_sub_ts = str(subsequent[0].get("created_at") or "")
+                target_ts = str(target_msg.get("created_at") or "")
+                if first_sub_ts and target_ts and first_sub_ts > target_ts:
+                    await self.db.delete_messages_from(user, conversation_id, first_sub_ts)
+                else:
+                    for sub_msg in subsequent:
+                        await self.db.delete_message(user, str(sub_msg["id"]))
+
+            msg_updates: dict[str, Any] = {"content": cleaned_content, "status": "completed"}
+            if req.client_message_id:
+                existing_meta = dict(target_msg["metadata"]) if isinstance(target_msg.get("metadata"), dict) else {}
+                existing_meta["client_message_id"] = req.client_message_id
+                msg_updates["metadata"] = existing_meta
+            updated_user_message = await self.db.update_message(user, target_message_id, msg_updates)
+
+            truncated_history = existing_messages[:target_idx] + [updated_user_message]
+            return await self._build_prepared_turn(
+                user=user,
+                profile=profile,
+                conversation=conversation,
+                existing_messages=truncated_history,
+                user_message=updated_user_message,
+                retry_assistant_message=None,
+                model_overrides=req.model_overrides,
+                request_web_search=req.web_search,
+                voice_mode=req.voice_mode,
+                voice_language=req.voice_language,
+                stt_language_code=req.stt_language_code,
+                stt_language_probability=req.stt_language_probability,
+                client_message_id=req.client_message_id,
+                reserve_pending_key=True,
+            )
+        finally:
+            active_streams.end_prepare(user.id, conversation_id)
 
     @staticmethod
     def _find_client_message_pair(
@@ -645,11 +1011,6 @@ class ChatService:
                 elif matched_user is not None and not req.regenerate:
                     reuse_user_message = matched_user
 
-            provider, model, temperature, max_tokens, system_prompt = resolve_effective_model_config(
-                settings=self.settings,
-                profile=profile,
-                overrides=req.model_overrides,
-            )
             user_message: dict[str, Any] | None = None
 
             if req.regenerate:
@@ -721,194 +1082,22 @@ class ChatService:
                     )
                 existing_messages.append(user_message)
 
-            retry_assistant_id = str(retry_assistant_message["id"]) if retry_assistant_message is not None else None
-            # Exclude error rows and orphan/crashed streaming rows so stale incomplete turns never poison context.
-            window = self.settings.llm_context_window_messages
-            usable_history = [
-                m
-                for m in existing_messages
-                if m["role"] in {"user", "assistant"}
-                and str(m.get("id")) != retry_assistant_id
-                and str(m.get("content") or "").strip()
-                and m.get("status") not in {"error", "streaming"}
-            ][-window:]
-
-            latest_user_prompt = ""
-            for m in reversed(usable_history):
-                if m["role"] == "user":
-                    latest_user_prompt = str(m["content"])
-                    break
-
-            prior_assistant_text = ""
-            for m in reversed(usable_history[:-1]):
-                if m["role"] == "assistant":
-                    prior_assistant_text = str(m.get("content") or "")
-                    break
-
-            has_prior_turns = any(m["role"] == "assistant" for m in usable_history[:-1])
-            is_followup = is_contextual_followup(latest_user_prompt, prior_assistant_text)
-
-            filtered_history = usable_history
-            effective_system_prompt = system_prompt
-            if has_prior_turns and not is_followup:
-                effective_system_prompt = system_prompt + TOPIC_SHIFT_SYSTEM_ADDENDUM
-                kept: list[dict[str, Any]] = []
-                idx = 0
-                last_idx = len(usable_history) - 1
-                while idx < len(usable_history):
-                    msg = usable_history[idx]
-                    if idx == last_idx:
-                        kept.append(msg)
-                        idx += 1
-                        continue
-                    if (
-                        msg["role"] == "user"
-                        and idx + 1 < last_idx
-                        and usable_history[idx + 1]["role"] == "assistant"
-                        and isinstance((usable_history[idx + 1].get("metadata") or {}).get("web_search"), dict)
-                        and usable_history[idx + 1]["metadata"]["web_search"].get("status") == "grounded"
-                    ):
-                        idx += 2
-                        continue
-                    if (
-                        msg["role"] == "assistant"
-                        and isinstance((msg.get("metadata") or {}).get("web_search"), dict)
-                        and msg["metadata"]["web_search"].get("status") == "grounded"
-                    ):
-                        idx += 1
-                        continue
-                    kept.append(msg)
-                    idx += 1
-                filtered_history = kept
-
-            voice_cfg = resolve_effective_voice_config(
-                settings=self.settings,
+            return await self._build_prepared_turn(
+                user=user,
                 profile=profile,
-                request_voice_language=req.voice_language,
+                conversation=conversation,
+                existing_messages=existing_messages,
+                user_message=user_message,
+                retry_assistant_message=retry_assistant_message,
+                model_overrides=req.model_overrides,
+                request_web_search=req.web_search,
+                voice_mode=req.voice_mode,
+                voice_language=req.voice_language,
+                stt_language_code=req.stt_language_code,
+                stt_language_probability=req.stt_language_probability,
+                client_message_id=client_message_id,
+                reserve_pending_key=(req_conv_id is not None or locked_conv_key is not None),
             )
-            lang_profile = analyze_multilingual_turn(latest_user_prompt, filtered_history)
-
-            voice_detected_style = lang_profile.style_label
-            if (
-                req.voice_mode
-                and voice_cfg.voice_auto_detect
-                and not lang_profile.preferred_response_language
-                and (req.stt_language_code is not None or req.stt_language_probability is not None)
-            ):
-                voice_detected_style, _ = classify_voice_transcript(
-                    latest_user_prompt,
-                    stt_language_code=req.stt_language_code,
-                    stt_probability=req.stt_language_probability,
-                )
-
-            is_custom_system_override = system_prompt != self.settings.llm_default_system_prompt
-            needs_multilingual_guidance = (
-                lang_profile.style_label != "english"
-                or voice_detected_style != "english"
-                or lang_profile.switched_language
-                or bool(lang_profile.preferred_response_language)
-            )
-            if not is_custom_system_override or needs_multilingual_guidance:
-                effective_system_prompt = f"{effective_system_prompt}{lang_profile.to_system_guidance()}"
-
-            if req.voice_mode:
-                if lang_profile.preferred_response_language:
-                    target_voice_style = lang_profile.preferred_response_language.lower()
-                    explicit_override = True
-                elif voice_cfg.voice_language != "auto":
-                    target_voice_style = voice_cfg.voice_language
-                    explicit_override = True
-                elif voice_cfg.voice_auto_detect:
-                    target_voice_style = voice_detected_style
-                    explicit_override = False
-                else:
-                    target_voice_style = (
-                        lang_profile.style_label if lang_profile.style_label != "english" else "english"
-                    )
-                    explicit_override = False
-
-                effective_system_prompt = (
-                    f"{effective_system_prompt}"
-                    f"{build_voice_style_guidance(target_voice_style, explicit_override=explicit_override)}"
-                )
-
-            llm_messages: list[dict[str, str]] = [{"role": "system", "content": effective_system_prompt}]
-            for m in filtered_history:
-                llm_messages.append({"role": m["role"], "content": m["content"]})
-
-            is_image_intent = bool(
-                self.settings.feature_image_generation
-                and self.image_service is not None
-                and self.image_storage is not None
-                and is_image_generation_request(latest_user_prompt)
-            )
-
-            placeholder_model = self.settings.image_model if is_image_intent else model
-            assistant_meta = {"client_message_id": client_message_id} if client_message_id else None
-            if retry_assistant_message is not None:
-                assistant_placeholder = await self.db.update_message(
-                    user,
-                    str(retry_assistant_message["id"]),
-                    {
-                        "content": "",
-                        "status": "streaming",
-                        "model": placeholder_model,
-                        "metadata": assistant_meta or {},
-                    },
-                )
-            else:
-                assistant_placeholder = await self.db.create_message(
-                    user,
-                    conversation_id=conversation_id,
-                    role="assistant",
-                    content="",
-                    status="streaming",
-                    model=placeholder_model,
-                    metadata=assistant_meta,
-                )
-
-            profile_settings = profile.get("settings") if isinstance(profile.get("settings"), dict) else {}
-            web_search_pref = profile_settings.get("web_search_enabled")
-            user_wants_search = True if web_search_pref is None else bool(web_search_pref)
-            if req.web_search is not None:
-                user_wants_search = req.web_search
-
-            web_search_provider = self.settings.web_search_provider.strip().lower()
-            use_tavily = web_search_provider == "tavily"
-            enable_web_search = bool(
-                not is_image_intent
-                and self.settings.feature_web_search
-                and user_wants_search
-                and (use_tavily or provider.id == "gemini")
-            )
-
-            prior_used_search = False
-            for m in reversed(usable_history):
-                if m["role"] == "assistant":
-                    ws = (m.get("metadata") or {}).get("web_search")
-                    if isinstance(ws, dict) and ws.get("status") == "grounded":
-                        prior_used_search = True
-                    break
-
-            if req_conv_id is not None or locked_conv_key is not None:
-                active_streams.reserve_pending(user.id, conversation_id, str(assistant_placeholder["id"]))
-
-            return {
-                "conversation": conversation,
-                "user_message": user_message,
-                "assistant_message": assistant_placeholder,
-                "provider": provider,
-                "model": placeholder_model,
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "llm_messages": llm_messages,
-                "enable_web_search": enable_web_search,
-                "use_tavily": bool(use_tavily and enable_web_search),
-                "prior_used_search": prior_used_search,
-                "latest_user_prompt": latest_user_prompt,
-                "is_image_generation": is_image_intent,
-                "client_message_id": client_message_id,
-            }
         except BaseException as exc:
             if claimed_idempotency and client_message_id:
                 if isinstance(exc, AppError) and exc.status_code == 404:
@@ -981,6 +1170,14 @@ class ChatService:
                 },
             )
             asst_meta = assistant_message.get("metadata") if isinstance(assistant_message.get("metadata"), dict) else {}
+            if asst_meta.get("document_citations"):
+                yield (
+                    "document_citations",
+                    {
+                        "message_id": str(assistant_message["id"]),
+                        "citations": list(asst_meta["document_citations"]),
+                    },
+                )
             if isinstance(asst_meta.get("generated_image"), dict):
                 yield (
                     "image_status",
@@ -1021,6 +1218,7 @@ class ChatService:
         initial_model = str(prepared.get("model") or "") or None
         client_message_id = prepared.get("client_message_id")
 
+        document_citations = prepared.get("document_citations")
         entry = active_streams.register(
             message_id,
             user.id,
@@ -1030,6 +1228,8 @@ class ChatService:
             conversation=conversation,
             user_message=user_message,
         )
+        if document_citations:
+            entry.document_citations = list(document_citations)
 
         yield (
             "meta",
@@ -1039,6 +1239,14 @@ class ChatService:
                 "assistant_message": assistant_message,
             },
         )
+        if entry.document_citations:
+            yield (
+                "document_citations",
+                {
+                    "message_id": message_id,
+                    "citations": list(entry.document_citations),
+                },
+            )
 
         last_flush_len = 0
         llm_messages = [dict(m) for m in prepared["llm_messages"]]
@@ -1103,6 +1311,7 @@ class ChatService:
                     client_message_id,
                     web_search=entry.web_search_meta if generated_image_meta is None else None,
                     generated_image=generated_image_meta,
+                    document_citations=entry.document_citations,
                 )
                 if merged_meta is not None:
                     updates["metadata"] = merged_meta
@@ -1343,6 +1552,7 @@ class ChatService:
                 err_meta = _build_assistant_metadata(
                     client_message_id,
                     web_search=entry.web_search_meta,
+                    document_citations=entry.document_citations,
                     error_info={"error_code": error_code, "error_message": stored_error_message},
                 )
                 model_override = entry.model if (entry.model and entry.model != initial_model) else None
@@ -1539,7 +1749,11 @@ class ChatService:
                 _record_idempotency("stopped")
             await asyncio.shield(_cancel_entry_flush(entry))
             if not already_finalized:
-                meta = _build_assistant_metadata(client_message_id, web_search=entry.web_search_meta)
+                meta = _build_assistant_metadata(
+                    client_message_id,
+                    web_search=entry.web_search_meta,
+                    document_citations=entry.document_citations,
+                )
                 model_override = entry.model if (entry.model and entry.model != initial_model) else None
                 saved = await asyncio.shield(
                     self._safe_finalize(
@@ -1570,7 +1784,11 @@ class ChatService:
                 entry.status = final_status
                 entry.finalized = True
                 _record_idempotency(final_status)
-                meta = _build_assistant_metadata(client_message_id, web_search=entry.web_search_meta)
+                meta = _build_assistant_metadata(
+                    client_message_id,
+                    web_search=entry.web_search_meta,
+                    document_citations=entry.document_citations,
+                )
                 model_override = entry.model if (entry.model and entry.model != initial_model) else None
                 saved = await asyncio.shield(
                     self._safe_finalize(
@@ -1639,6 +1857,7 @@ class ChatService:
                     meta = _build_assistant_metadata(
                         entry.client_message_id,
                         web_search=entry.web_search_meta,
+                        document_citations=entry.document_citations,
                     )
                     if meta is not None:
                         stop_updates["metadata"] = meta

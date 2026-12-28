@@ -9,6 +9,7 @@ from app.config import Settings, get_settings
 from app.db.supabase_client import SupabaseUserDB
 from app.middleware.errors import AppError
 from app.schemas.models import FeatureFlags, SettingsResponse, UpdateSettingsRequest
+from app.schemas.voice import SUPPORTED_VOICE_LANGUAGES
 from app.services.chat_service import (
     resolve_effective_model_config,
     resolve_effective_voice_config,
@@ -19,6 +20,16 @@ router = APIRouter(prefix="/api/settings", tags=["settings"])
 
 def _get_db(request: Request, settings: Settings = Depends(get_settings)) -> SupabaseUserDB:
     return SupabaseUserDB(settings=settings, http_client=request.app.state.http_client)
+
+
+def _clamp_unit_float(raw: Any, default: float) -> float:
+    if raw is None:
+        return round(max(0.0, min(1.0, float(default))), 2)
+    try:
+        parsed = float(raw)
+    except (TypeError, ValueError):
+        parsed = float(default)
+    return round(max(0.0, min(1.0, parsed)), 2)
 
 
 def _format_settings_response(
@@ -32,6 +43,21 @@ def _format_settings_response(
     profile_settings = profile.get("settings") if isinstance(profile.get("settings"), dict) else {}
     web_search_pref = profile_settings.get("web_search_enabled")
     web_search_enabled = True if web_search_pref is None else bool(web_search_pref)
+    memory_pref = profile_settings.get("memory_enabled")
+    memory_enabled = True if memory_pref is None else bool(memory_pref)
+    auto_speak_pref = profile_settings.get("auto_speak")
+    auto_speak = False if auto_speak_pref is None else bool(auto_speak_pref)
+    raw_pref_lang = str(profile_settings.get("preferred_language") or "auto").strip().lower()
+    preferred_language = raw_pref_lang if raw_pref_lang in SUPPORTED_VOICE_LANGUAGES else "auto"
+    voice_stability = _clamp_unit_float(
+        profile_settings.get("voice_stability"), settings.elevenlabs_voice_stability
+    )
+    voice_style = _clamp_unit_float(
+        profile_settings.get("voice_style"), settings.elevenlabs_voice_style
+    )
+    voice_similarity_boost = _clamp_unit_float(
+        profile_settings.get("voice_similarity_boost"), settings.elevenlabs_voice_similarity
+    )
     theme = profile.get("theme")
     if theme not in {"system", "light", "dark"}:
         theme = "system"
@@ -47,10 +73,16 @@ def _format_settings_response(
         max_tokens=max_tokens,
         system_prompt=system_prompt,
         web_search_enabled=web_search_enabled,
+        memory_enabled=memory_enabled,
+        auto_speak=auto_speak,
+        preferred_language=preferred_language,
         voice_enabled=voice_cfg.voice_enabled,
         voice_id=voice_cfg.voice_id,
         voice_language=voice_cfg.voice_language,
         voice_speed=voice_cfg.voice_speed,
+        voice_stability=voice_stability,
+        voice_style=voice_style,
+        voice_similarity_boost=voice_similarity_boost,
         voice_auto_detect=voice_cfg.voice_auto_detect,
         features=FeatureFlags(**settings.features_dict),
     )
@@ -115,6 +147,12 @@ async def update_settings(
         existing_model_settings["system_prompt"] = body.system_prompt.strip()
     if body.web_search_enabled is not None:
         existing_model_settings["web_search_enabled"] = body.web_search_enabled
+    if body.memory_enabled is not None:
+        existing_model_settings["memory_enabled"] = body.memory_enabled
+    if body.auto_speak is not None:
+        existing_model_settings["auto_speak"] = body.auto_speak
+    if body.preferred_language is not None:
+        existing_model_settings["preferred_language"] = body.preferred_language
     if body.voice_enabled is not None:
         existing_model_settings["voice_enabled"] = body.voice_enabled
     if body.voice_id is not None:
@@ -123,6 +161,12 @@ async def update_settings(
         existing_model_settings["voice_language"] = body.voice_language
     if body.voice_speed is not None:
         existing_model_settings["voice_speed"] = round(float(body.voice_speed), 2)
+    if body.voice_stability is not None:
+        existing_model_settings["voice_stability"] = round(float(body.voice_stability), 2)
+    if body.voice_style is not None:
+        existing_model_settings["voice_style"] = round(float(body.voice_style), 2)
+    if body.voice_similarity_boost is not None:
+        existing_model_settings["voice_similarity_boost"] = round(float(body.voice_similarity_boost), 2)
     if body.voice_auto_detect is not None:
         existing_model_settings["voice_auto_detect"] = body.voice_auto_detect
 

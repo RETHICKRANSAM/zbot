@@ -14,7 +14,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.auth.dependencies import _jwks_cache
 from app.config import Settings, get_settings
 from app.middleware.errors import register_exception_handlers, reset_request_id, set_request_id
-from app.routers import auth, chat, conversations, health, images, settings as settings_router, voice
+from app.routers import (
+    account,
+    auth,
+    chat,
+    conversations,
+    documents,
+    feedback,
+    health,
+    images,
+    memories,
+    settings as settings_router,
+    voice,
+)
 from app.services.llm_service import _default_genai_client_factory, close_cached_genai_clients
 
 logging.basicConfig(
@@ -123,9 +135,16 @@ def create_app(
         response.headers["X-Request-Id"] = correlation_id
         return response
 
+    cors_origins = cfg.cors_origins_list
+    if "*" in cors_origins:
+        raise ValueError(
+            "CORS_ORIGINS must not contain '*' when allow_credentials=True. "
+            "Configure explicit origin(s) instead."
+        )
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=cfg.cors_origins_list,
+        allow_origins=cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Request-Id"],
@@ -141,6 +160,10 @@ def create_app(
     app.include_router(chat.router)
     app.include_router(images.router)
     app.include_router(voice.router)
+    app.include_router(memories.router)
+    app.include_router(documents.router)
+    app.include_router(feedback.router)
+    app.include_router(account.router)
 
     return app
 

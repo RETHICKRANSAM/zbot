@@ -151,7 +151,23 @@ async def test_public_config_exposes_non_secret_voice_defaults_and_options(make_
         assert body["default_voice_id"] == "Xb7hH8MSUJpSbSDYk0k2"
         assert body["default_voice_language"] == "auto"
         assert body["default_voice_speed"] == pytest.approx(1.0)
-        assert body["voice_languages"] == ["auto", "english", "tamil", "tanglish"]
+        assert body["voice_languages"] == [
+            "auto",
+            "english",
+            "tamil",
+            "tanglish",
+            "hindi",
+            "telugu",
+            "malayalam",
+            "kannada",
+            "bengali",
+            "marathi",
+            "gujarati",
+            "punjabi",
+            "odia",
+            "assamese",
+            "urdu",
+        ]
 
         options = body["voice_options"]
         assert len(options) == 12

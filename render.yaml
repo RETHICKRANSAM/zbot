@@ -57,3 +57,16 @@ services:
         value: eleven_flash_v2_5
       - key: ELEVENLABS_VOICE_ID
         value: Xb7hH8MSUJpSbSDYk0k2
+      - key: FEATURE_FEEDBACK
+        value: "true"
+      - key: FEATURE_EXPORT
+        value: "true"
+      # Keep memory & document RAG off until live Supabase migrations & embeddings are verified.
+      - key: FEATURE_MEMORY
+        value: "false"
+      - key: FEATURE_DOCUMENTS
+        value: "false"
+      - key: EMBEDDING_MODEL
+        value: gemini-embedding-001
+      - key: EMBEDDING_DIMENSIONS
+        value: "1536"
