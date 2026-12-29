@@ -1,5 +1,6 @@
 import {
   Children,
+  cloneElement,
   createContext,
   isValidElement,
   memo,
@@ -16,6 +17,7 @@ import remarkGfm from 'remark-gfm';
 import rehypeSanitize from 'rehype-sanitize';
 import rehypeHighlight from 'rehype-highlight';
 import { Check, Code2, Copy } from 'lucide-react';
+import type { WebSearchSource } from '../types/api';
 
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLAIN_PLUGINS = [rehypeSanitize];
@@ -35,6 +37,111 @@ const REHYPE_FINAL_CODE_PLUGINS = [
 ];
 
 const PreBlockContext = createContext(false);
+const WebSourcesContext = createContext<readonly WebSearchSource[]>([]);
+
+const INLINE_CITATION_RE = /\[(\d{1,2})\]/g;
+
+function sanitizeCitationHref(raw: string): string | null {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // invalid URL
+  }
+  return null;
+}
+
+function linkifyInlineCitations(children: ReactNode, sources: readonly WebSearchSource[]): ReactNode {
+  if (!sources.length) return children;
+
+  const transformNode = (node: ReactNode, keyPrefix: string): ReactNode => {
+    if (typeof node === 'string') {
+      if (!node.includes('[')) return node;
+      INLINE_CITATION_RE.lastIndex = 0;
+      const parts: ReactNode[] = [];
+      let lastIndex = 0;
+      let match: RegExpExecArray | null;
+      let matchedAny = false;
+
+      while ((match = INLINE_CITATION_RE.exec(node)) !== null) {
+        const num = Number.parseInt(match[1], 10);
+        const source = num >= 1 && num <= sources.length ? sources[num - 1] : undefined;
+        const safeHref = source ? sanitizeCitationHref(source.uri) : null;
+        if (!source || !safeHref) {
+          continue;
+        }
+        matchedAny = true;
+        if (match.index > lastIndex) {
+          parts.push(node.slice(lastIndex, match.index));
+        }
+        const label = source.published_date
+          ? `${source.title} (${source.published_date})`
+          : source.title;
+        parts.push(
+          <a
+            key={`${keyPrefix}-c-${match.index}-${num}`}
+            href={safeHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={label}
+            aria-label={`Source ${num}: ${source.title}`}
+            data-citation-index={num}
+            className="inline-flex items-center justify-center min-w-[1.25rem] h-[1.125rem] px-1 mx-0.5 -translate-y-0.5 align-middle rounded-md border border-[var(--z-border-strong)] bg-[var(--z-code-header)] text-[10px] font-semibold leading-none text-[var(--text-primary)] no-underline hover:bg-[var(--glass-bg-hover)] hover:border-[var(--z-accent)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          >
+            {num}
+          </a>
+        );
+        lastIndex = match.index + match[0].length;
+      }
+
+      if (!matchedAny) return node;
+      if (lastIndex < node.length) {
+        parts.push(node.slice(lastIndex));
+      }
+      return parts;
+    }
+
+    if (Array.isArray(node)) {
+      return node.map((item, idx) => transformNode(item, `${keyPrefix}-${idx}`));
+    }
+
+    // Never rewrite citations inside links, inline code, or code blocks.
+    if (isValidElement<{ children?: ReactNode }>(node)) {
+      if (
+        node.type === 'a' ||
+        node.type === 'code' ||
+        node.type === 'pre' ||
+        node.type === MarkdownCode ||
+        node.type === MarkdownPre
+      ) {
+        return node;
+      }
+      // ReactMarkdown passes custom component functions for nested elements (e.g. strong/em).
+      // Only descend into plain formatting tags so we never mutate interactive elements.
+      if (
+        node.type === 'strong' ||
+        node.type === 'em' ||
+        node.type === 'del' ||
+        node.type === 'span'
+      ) {
+        const nextChildren = transformNode(node.props.children, `${keyPrefix}-el`);
+        if (nextChildren === node.props.children) return node;
+        return cloneElement(node, undefined, nextChildren);
+      }
+    }
+
+    return node;
+  };
+
+  return Children.toArray(children).map((child, idx) => transformNode(child, `k-${idx}`));
+}
+
+function CitedText({ children }: { children: ReactNode }) {
+  const sources = useContext(WebSourcesContext);
+  return <>{linkifyInlineCitations(children, sources)}</>;
+}
 
 interface CodeBlockProps {
   language: string;
@@ -181,7 +288,9 @@ function MarkdownCode({ className, children, ...props }: ComponentPropsWithoutRe
 
 const MARKDOWN_COMPONENTS: Components = {
   p: ({ children }) => (
-    <p className="leading-[1.75] text-[var(--text-primary)]">{children}</p>
+    <p className="leading-[1.75] text-[var(--text-primary)]">
+      <CitedText>{children}</CitedText>
+    </p>
   ),
   ul: ({ className, children }) => {
     const isTaskList = Boolean(className?.includes('contains-task-list'));
@@ -202,7 +311,11 @@ const MARKDOWN_COMPONENTS: Components = {
       {children}
     </ol>
   ),
-  li: ({ children }) => <li className="leading-[1.68] space-y-2">{children}</li>,
+  li: ({ children }) => (
+    <li className="leading-[1.68] space-y-2">
+      <CitedText>{children}</CitedText>
+    </li>
+  ),
   input: ({ type, checked, disabled, ...props }) => {
     if (type === 'checkbox') {
       return (
@@ -220,23 +333,23 @@ const MARKDOWN_COMPONENTS: Components = {
   },
   h1: ({ children }) => (
     <h1 className="text-xl font-semibold tracking-tight text-[var(--z-text-primary)] mt-6 mb-2.5">
-      {children}
+      <CitedText>{children}</CitedText>
     </h1>
   ),
   h2: ({ children }) => (
     <h2 className="text-lg font-semibold tracking-tight text-[var(--z-text-primary)] mt-5 mb-2">
-      {children}
+      <CitedText>{children}</CitedText>
     </h2>
   ),
   h3: ({ children }) => (
     <h3 className="text-base font-semibold tracking-tight text-[var(--z-text-primary)] mt-4 mb-1.5">
-      {children}
+      <CitedText>{children}</CitedText>
     </h3>
   ),
   hr: () => <hr className="my-5 border-0 border-t border-[var(--z-border)]" />,
   blockquote: ({ children }) => (
     <blockquote className="border-l-2 border-[var(--accent-silver)] bg-[var(--glass-bg)] py-2.5 pr-4 pl-4 rounded-r-xl italic text-[var(--text-secondary)] space-y-2">
-      {children}
+      <CitedText>{children}</CitedText>
     </blockquote>
   ),
   a: ({ href, children }) => (
@@ -261,12 +374,12 @@ const MARKDOWN_COMPONENTS: Components = {
   ),
   th: ({ children }) => (
     <th className="border-b border-r last:border-r-0 border-[var(--z-border)] bg-[var(--z-code-header)] px-4 py-2.5 text-left font-semibold text-[var(--text-primary)] [&_code]:whitespace-nowrap">
-      {children}
+      <CitedText>{children}</CitedText>
     </th>
   ),
   td: ({ children }) => (
     <td className="border-b border-r last:border-r-0 border-[var(--z-border)] px-4 py-2.5 text-[var(--text-primary)] [&_code]:whitespace-nowrap">
-      {children}
+      <CitedText>{children}</CitedText>
     </td>
   ),
   pre: MarkdownPre,
@@ -276,11 +389,13 @@ const MARKDOWN_COMPONENTS: Components = {
 export interface MarkdownRendererProps {
   content: string;
   isStreaming?: boolean;
+  webSources?: readonly WebSearchSource[];
 }
 
 export const MarkdownRenderer = memo(function MarkdownRenderer({
   content,
   isStreaming = false,
+  webSources = [],
 }: MarkdownRendererProps) {
   const rehypePlugins = useMemo(() => {
     const hasCodeBlock =
@@ -297,17 +412,19 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       : '';
 
   return (
-    <div
-      data-streaming={isStreaming && content ? 'true' : undefined}
-      className={`prose-container text-[15px] leading-[1.75] break-words space-y-4 text-[var(--text-primary)] ${streamingCursorClasses}`}
-    >
-      <ReactMarkdown
-        remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={rehypePlugins}
-        components={MARKDOWN_COMPONENTS}
+    <WebSourcesContext.Provider value={webSources}>
+      <div
+        data-streaming={isStreaming && content ? 'true' : undefined}
+        className={`prose-container text-[15px] leading-[1.75] break-words space-y-4 text-[var(--text-primary)] ${streamingCursorClasses}`}
       >
-        {content}
-      </ReactMarkdown>
-    </div>
+        <ReactMarkdown
+          remarkPlugins={REMARK_PLUGINS}
+          rehypePlugins={rehypePlugins}
+          components={MARKDOWN_COMPONENTS}
+        >
+          {content}
+        </ReactMarkdown>
+      </div>
+    </WebSourcesContext.Provider>
   );
 });

@@ -135,16 +135,19 @@ SUPPORTED_GROUNDING_PREFIXES = (
 
 @dataclass(frozen=True)
 class WebSearchSource:
-    """Validated source citation extracted from Gemini GroundingMetadata."""
+    """Validated source citation extracted from Gemini GroundingMetadata or Tavily."""
 
     title: str
     uri: str
     domain: str | None = None
+    published_date: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {"title": self.title, "uri": self.uri}
         if self.domain:
             data["domain"] = self.domain
+        if self.published_date:
+            data["published_date"] = self.published_date
         return data
 
 

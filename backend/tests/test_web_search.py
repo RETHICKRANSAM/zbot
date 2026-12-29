@@ -845,3 +845,283 @@ async def test_topic_shift_isolates_unrelated_search_history_and_preserves_follo
         assert tavily_queries[1] == "Bitcoin price today?"
 
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_assistant_greeting_never_prepended_to_search_query(make_test_app) -> None:
+    """Regression: prior 'Hi! I'm Z Chatbot...' intro must never contaminate a Tavily search query."""
+    tavily_payloads: list[dict[str, Any]] = []
+    gemini_prompts: list[str] = []
+
+    def tavily_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        tavily_payloads.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "title": "Reuters AI News",
+                        "url": "https://www.reuters.com/technology/artificial-intelligence/",
+                        "content": "Major AI policy update reported.",
+                        "published_date": "2026-12-28T09:15:00Z",
+                        "score": 0.91,
+                    },
+                    {
+                        "title": "Undated Tech Note",
+                        "url": "https://techcrunch.com/ai-note",
+                        "content": "Summary of recent AI developer tools.",
+                        "score": 0.84,
+                    },
+                ]
+            },
+        )
+
+    def gemini_handler(kwargs: dict[str, Any]):
+        turn_count = len(kwargs["contents"])
+        sys_inst = str(kwargs["config"].system_instruction or "")
+        gemini_prompts.append(sys_inst)
+
+        async def gen():
+            if turn_count == 1:
+                yield make_chunk(
+                    "Hi! I'm Z Chatbot, your friendly AI assistant. How can I help you today?",
+                    finish_reason="STOP",
+                )
+            else:
+                yield make_chunk("Latest AI updates include a policy report [1] and developer tool news [2].", finish_reason="STOP")
+
+        return gen()
+
+    app, client = make_test_app(
+        tavily_handler=tavily_handler,
+        llm_provider="gemini",
+        llm_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        llm_default_model="gemini-3.5-flash-lite",
+        llm_available_models="gemini-3.5-flash-lite",
+        feature_web_search=True,
+        web_search_provider="tavily",
+        web_search_api_key="tvly-test-secret-key",
+    )
+    app.state.genai_client_factory = lambda _k, _t: FakeGenAIClient(gemini_handler)
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+
+    latest_prompt = "Search the web for the latest AI technology news right now with sources"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        r1 = await api.post("/api/chat/stream", json={"content": "hi"}, headers=headers)
+        assert r1.status_code == 200
+        conv_id = next(d for n, d in parse_sse_events(r1.text) if n == "meta")["conversation"]["id"]
+
+        r2 = await api.post(
+            "/api/chat/stream",
+            json={"conversation_id": conv_id, "content": latest_prompt},
+            headers=headers,
+        )
+        assert r2.status_code == 200
+        events2 = parse_sse_events(r2.text)
+
+    assert len(tavily_payloads) == 1
+    sent_query = tavily_payloads[0]["query"]
+    assert sent_query == latest_prompt
+    assert "Z Chatbot" not in sent_query
+    assert "Hi!" not in sent_query
+    assert tavily_payloads[0].get("topic") == "news"
+
+    grounded_event = next(d for n, d in events2 if n == "search_status" and d["status"] == "grounded")
+    done_event = next(d for n, d in events2 if n == "done")
+    assert grounded_event["queries"] == [sent_query]
+    assert done_event["message"]["metadata"]["web_search"]["queries"] == [sent_query]
+
+    sources = done_event["message"]["metadata"]["web_search"]["sources"]
+    assert sources[0]["published_date"] == "2026-12-28"
+    assert "published_date" not in sources[1]
+
+    # Verify strict grounding prompt instructs inline [1]/[2] citations and forbids inventing facts/dates
+    sys_prompt = gemini_prompts[1]
+    assert "square-bracket numbers" in sys_prompt
+    assert "Do NOT invent facts, model names, announcements, release dates" in sys_prompt
+    assert "Published: 2026-12-28" in sys_prompt
+    assert "Published: Not provided" in sys_prompt
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_followup_skips_boilerplate_intro_and_uses_factual_subject() -> None:
+    from app.services.web_search_service import build_contextual_search_query
+
+    history = [
+        {"role": "user", "content": "Who is the CEO of Google?"},
+        {
+            "role": "assistant",
+            "content": "Hi! I'm Z Chatbot. Sure! Here is what I found.\n\nSundar Pichai is the CEO of Google.",
+        },
+        {"role": "user", "content": "Where did he study?"},
+    ]
+    query = build_contextual_search_query("Where did he study?", history)
+    assert "Sundar Pichai" in query
+    assert "Where did he study?" in query
+    assert "Z Chatbot" not in query
+    assert "Here is what I found" not in query
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "இன்றைய AI செய்திகள் என்ன?",
+        "இணையத்தில் தேடு: தமிழ்நாடு வானிலை",
+        "latest AI technology news sollu",
+        "search pannu latest AI news",
+    ],
+)
+async def test_tamil_and_tanglish_search_queries_clean(make_test_app, prompt: str) -> None:
+    """Tamil and Tanglish live search prompts trigger Tavily without gluing prior assistant greetings."""
+    sent_queries: list[str] = []
+
+    def tavily_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_queries.append(body["query"])
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "title": "BBC Tamil",
+                        "url": "https://www.bbc.com/tamil",
+                        "content": "Latest update from Tamil news desk.",
+                        "published_date": "2026-12-27",
+                    }
+                ]
+            },
+        )
+
+    def gemini_handler(kwargs: dict[str, Any]):
+        turn_count = len(kwargs["contents"])
+
+        async def gen():
+            if turn_count == 1:
+                yield make_chunk("Vanakkam! I'm Z Chatbot. How can I help you?", finish_reason="STOP")
+            else:
+                yield make_chunk("Here are the latest updates [1].", finish_reason="STOP")
+
+        return gen()
+
+    app, client = make_test_app(
+        tavily_handler=tavily_handler,
+        llm_provider="gemini",
+        llm_base_url="https://generativelanguage.googleapis.com/v1beta/openai",
+        llm_default_model="gemini-3.5-flash-lite",
+        llm_available_models="gemini-3.5-flash-lite",
+        feature_web_search=True,
+        web_search_provider="tavily",
+        web_search_api_key="tvly-test-secret-key",
+    )
+    app.state.genai_client_factory = lambda _k, _t: FakeGenAIClient(gemini_handler)
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
+        r1 = await api.post("/api/chat/stream", json={"content": "vanakkam"}, headers=headers)
+        conv_id = next(d for n, d in parse_sse_events(r1.text) if n == "meta")["conversation"]["id"]
+
+        r2 = await api.post(
+            "/api/chat/stream",
+            json={"conversation_id": conv_id, "content": prompt},
+            headers=headers,
+        )
+        assert r2.status_code == 200
+        events2 = parse_sse_events(r2.text)
+        grounded = next(d for n, d in events2 if n == "search_status" and d["status"] == "grounded")
+        assert sent_queries == [prompt]
+        assert grounded["queries"] == [prompt]
+        assert "Vanakkam" not in sent_queries[0]
+        assert "Z Chatbot" not in sent_queries[0]
+
+    await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_news_authority_ranking_topic_fallback_and_low_score_rejection() -> None:
+    """Prefers authoritative sources for news, falls back if topic=news returns 400, and rejects low-score noise."""
+    payloads: list[dict[str, Any]] = []
+    mode = "rank"
+
+    def tavily_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        payloads.append(body)
+        if mode == "fallback" and "topic" in body:
+            return httpx.Response(400, json={"detail": "unsupported topic"})
+        if mode == "low_score":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "title": "Unrelated Cooking Recipe",
+                            "url": "https://example.com/pasta",
+                            "content": "Boil water for pasta.",
+                            "score": 0.05,
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "title": "Random Blog Post",
+                        "url": "https://random-blog.example.com/ai-rumor",
+                        "content": "Unverified rumor.",
+                        "published_date": "not-a-date",
+                        "score": 0.78,
+                    },
+                    {
+                        "title": "Reuters AI Briefing",
+                        "url": "https://www.reuters.com/technology/ai-briefing/",
+                        "content": "Confirmed enterprise AI release.",
+                        "published_date": "Mon, 28 Dec 2026 10:00:00 GMT",
+                        "score": 0.72,
+                    },
+                ]
+            },
+        )
+
+    from app.config import Settings
+    from app.services.web_search_service import TavilySearchService
+
+    cfg = Settings(
+        _env_file=None,
+        supabase_url="https://mock.supabase.co",
+        supabase_anon_key="mock-anon-key",
+        feature_web_search=True,
+        web_search_provider="tavily",
+        web_search_api_key="tvly-test-secret-key",
+    )
+    client = httpx.AsyncClient(transport=httpx.MockTransport(tavily_handler))
+    service = TavilySearchService(settings=cfg, http_client=client)
+
+    # 1. Authoritative source (reuters.com) beats slightly higher-scoring random blog for news
+    res = await service.search("latest AI news")
+    assert res.ok is True
+    assert res.sources[0]["domain"] == "www.reuters.com" or "reuters.com" in res.sources[0]["domain"]
+    assert res.sources[0]["published_date"] == "2026-12-28"
+    assert "published_date" not in res.sources[1]
+
+    # 2. HTTP 400 on topic="news" retries cleanly once without topic
+    payloads.clear()
+    mode = "fallback"
+    res2 = await service.search("latest AI news")
+    assert res2.ok is True
+    assert len(payloads) == 2
+    assert payloads[0].get("topic") == "news"
+    assert "topic" not in payloads[1]
+
+    # 3. Low relevance scores across all results are rejected gracefully
+    mode = "low_score"
+    res3 = await service.search("latest AI news")
+    assert res3.ok is False
+    assert res3.status == "unavailable"
+    assert res3.sources == ()
+    assert "insufficient or unrelated" in (res3.error_message or "").lower()
+
+    await client.aclose()

@@ -189,6 +189,65 @@ describe('MessageList Web Search UI', () => {
     expect(screen.getByText(/check your google ai studio plan/i)).toBeInTheDocument();
     expect(screen.queryByText('Web search completed.')).toBeNull();
   });
+
+  it('renders clickable inline citations [1] [2], ignores [99] and code blocks, and handles published_date', () => {
+    render(
+      <MessageList
+        messages={[
+          makeAssistantMessage({
+            content:
+              'Major AI release announced [1] alongside developer updates [2]. Unverified marker [99] stays plain, and inline `[1]` plus code block stay untouched.\n\n```python\narr = [1]\n```',
+            metadata: {
+              web_search: {
+                status: 'grounded',
+                queries: ['Search the web for the latest AI technology news'],
+                sources: [
+                  {
+                    title: 'Reuters AI',
+                    uri: 'https://www.reuters.com/technology/ai',
+                    domain: 'reuters.com',
+                    published_date: '2026-12-28',
+                  },
+                  {
+                    title: 'TechCrunch AI',
+                    uri: 'https://techcrunch.com/ai',
+                    domain: 'techcrunch.com',
+                  },
+                ],
+              },
+            },
+          }),
+        ]}
+        loading={false}
+        error={null}
+        isStreaming={false}
+        retryNotice={null}
+        onRetryLoad={() => {}}
+        onSelectPrompt={() => {}}
+        onRegenerate={() => {}}
+      />
+    );
+
+    const queryNode = screen.getByText('Searched: Search the web for the latest AI technology news');
+    expect(queryNode).toHaveAttribute('title', 'Search the web for the latest AI technology news');
+
+    const cite1 = screen.getByRole('link', { name: 'Source 1: Reuters AI' });
+    const cite2 = screen.getByRole('link', { name: 'Source 2: TechCrunch AI' });
+    expect(cite1).toHaveAttribute('href', 'https://www.reuters.com/technology/ai');
+    expect(cite1).toHaveAttribute('target', '_blank');
+    expect(cite1).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(cite1).toHaveAttribute('title', 'Reuters AI (2026-12-28)');
+    expect(cite2).toHaveAttribute('href', 'https://techcrunch.com/ai');
+
+    // Out-of-range citation [99] must remain literal text, not a link
+    expect(screen.queryByRole('link', { name: /source 99/i })).toBeNull();
+    expect(screen.getByText(/Unverified marker \[99\] stays plain/)).toBeInTheDocument();
+
+    // Valid published_date renders cleanly; missing date shows domain only with no Invalid Date
+    expect(screen.getByText('reuters.com · Dec 28, 2026')).toBeInTheDocument();
+    expect(screen.getByText('techcrunch.com')).toBeInTheDocument();
+    expect(screen.queryByText(/invalid date/i)).toBeNull();
+  });
 });
 
 describe('Composer minimal toolbar', () => {

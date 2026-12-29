@@ -224,6 +224,7 @@ export interface WebSearchSource {
   title: string;
   uri: string;
   domain?: string;
+  published_date?: string;
 }
 
 export interface WebSearchMetadata {

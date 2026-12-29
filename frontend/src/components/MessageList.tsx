@@ -119,6 +119,36 @@ function sanitizeHref(raw: string): string | null {
   return null;
 }
 
+function formatPublishedDate(raw?: string): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  let date: Date;
+  if (dateOnly) {
+    const year = Number.parseInt(dateOnly[1], 10);
+    const month = Number.parseInt(dateOnly[2], 10) - 1;
+    const day = Number.parseInt(dateOnly[3], 10);
+    date = new Date(Date.UTC(year, month, day));
+    if (
+      date.getUTCFullYear() !== year ||
+      date.getUTCMonth() !== month ||
+      date.getUTCDate() !== day
+    ) {
+      return null;
+    }
+  } else {
+    date = new Date(trimmed);
+    if (Number.isNaN(date.getTime())) return null;
+  }
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
 function deduplicateSources(sources: WebSearchSource[] | undefined): WebSearchSource[] {
   if (!Array.isArray(sources) || sources.length === 0) return [];
   const seen = new Set<string>();
@@ -128,16 +158,27 @@ function deduplicateSources(sources: WebSearchSource[] | undefined): WebSearchSo
     const safeUri = sanitizeHref(src.uri);
     if (!safeUri || seen.has(safeUri)) continue;
     seen.add(safeUri);
+    const publishedDate =
+      typeof src.published_date === 'string' && formatPublishedDate(src.published_date)
+        ? src.published_date.trim()
+        : undefined;
     unique.push({
       title: src.title || src.domain || safeUri,
       uri: safeUri,
       domain: src.domain,
+      ...(publishedDate ? { published_date: publishedDate } : {}),
     });
   }
   return unique;
 }
 
-function SearchGroundingFooter({ webSearch }: { webSearch: WebSearchMetadata | undefined }) {
+function SearchGroundingFooter({
+  webSearch,
+  sources: precomputedSources,
+}: {
+  webSearch: WebSearchMetadata | undefined;
+  sources?: WebSearchSource[];
+}) {
   const [expanded, setExpanded] = useState(true);
 
   if (!webSearch) return null;
@@ -168,7 +209,8 @@ function SearchGroundingFooter({ webSearch }: { webSearch: WebSearchMetadata | u
 
   if (webSearch.status !== 'grounded') return null;
 
-  const sources = deduplicateSources(webSearch.sources);
+  const sources = precomputedSources ?? deduplicateSources(webSearch.sources);
+  const queryLabel = webSearch.queries && webSearch.queries.length > 0 ? webSearch.queries.join(' · ') : '';
 
   return (
     <div className="mt-4 rounded-2xl border border-[var(--z-border)] bg-[var(--glass-bg)] overflow-hidden">
@@ -178,9 +220,12 @@ function SearchGroundingFooter({ webSearch }: { webSearch: WebSearchMetadata | u
             <Globe className="w-3 h-3 text-[var(--z-accent)]" />
             <span>Web search completed.</span>
           </span>
-          {webSearch.queries && webSearch.queries.length > 0 && (
-            <span className="text-[11px] text-[var(--z-text-muted)] truncate max-w-[260px] sm:max-w-sm">
-              Searched: {webSearch.queries.join(' · ')}
+          {queryLabel && (
+            <span
+              title={queryLabel}
+              className="text-[11px] text-[var(--z-text-muted)] truncate max-w-[260px] sm:max-w-sm"
+            >
+              Searched: {queryLabel}
             </span>
           )}
         </div>
@@ -200,35 +245,39 @@ function SearchGroundingFooter({ webSearch }: { webSearch: WebSearchMetadata | u
 
       {sources.length > 0 && expanded && (
         <div className="px-4 pb-3.5 pt-3 border-t border-[var(--z-border)] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {sources.map((src) => (
-            <a
-              key={src.uri}
-              href={src.uri}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border border-[var(--z-border)] bg-[var(--glass-bg-strong,var(--glass-bg))] hover:bg-[var(--glass-bg-hover)] hover:border-[var(--z-border-strong)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
-            >
-              <div className="min-w-0 flex items-center gap-2.5">
-                <span
-                  aria-hidden="true"
-                  className="w-6 h-6 rounded-lg bg-[var(--z-code-header)] border border-[var(--z-border)] text-[10px] font-semibold text-[var(--z-accent)] flex items-center justify-center shrink-0 uppercase"
-                >
-                  {(src.domain || src.title || '?').charAt(0)}
-                </span>
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-[var(--text-primary)] truncate">
-                    {src.title}
-                  </p>
-                  {src.domain && (
-                    <p className="text-[11px] text-[var(--z-text-muted)] truncate">
-                      {src.domain}
+          {sources.map((src, idx) => {
+            const formattedDate = formatPublishedDate(src.published_date);
+            const metaLine = [src.domain, formattedDate].filter(Boolean).join(' · ');
+            return (
+              <a
+                key={src.uri}
+                href={src.uri}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border border-[var(--z-border)] bg-[var(--glass-bg-strong,var(--glass-bg))] hover:bg-[var(--glass-bg-hover)] hover:border-[var(--z-border-strong)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              >
+                <div className="min-w-0 flex items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className="w-6 h-6 rounded-lg bg-[var(--z-code-header)] border border-[var(--z-border)] text-[10px] font-semibold text-[var(--z-accent)] flex items-center justify-center shrink-0 tabular-nums"
+                  >
+                    {idx + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-[var(--text-primary)] truncate">
+                      {src.title}
                     </p>
-                  )}
+                    {metaLine && (
+                      <p className="text-[11px] text-[var(--z-text-muted)] truncate">
+                        {metaLine}
+                      </p>
+                    )}
+                  </div>
                 </div>
-              </div>
-              <ExternalLink className="w-3.5 h-3.5 text-[var(--z-text-muted)] group-hover:text-[var(--z-accent)] shrink-0 transition-colors duration-150" />
-            </a>
-          ))}
+                <ExternalLink className="w-3.5 h-3.5 text-[var(--z-text-muted)] group-hover:text-[var(--z-accent)] shrink-0 transition-colors duration-150" />
+              </a>
+            );
+          })}
         </div>
       )}
     </div>
@@ -880,6 +929,8 @@ const MessageRow = memo(
     }
 
     const webSearch = msg.metadata?.web_search;
+    const groundedSources =
+      webSearch?.status === 'grounded' ? deduplicateSources(webSearch.sources) : [];
     const documentCitations = msg.metadata?.document_citations;
     const generatedImage = msg.metadata?.generated_image;
     const imageGenStatus = msg.metadata?.image_generation;
@@ -965,11 +1016,15 @@ const MessageRow = memo(
 
           {Boolean(msg.content) && (
             <div className="text-[var(--text-primary)]">
-              <MarkdownRenderer content={msg.content} isStreaming={msg.status === 'streaming'} />
+              <MarkdownRenderer
+                content={msg.content}
+                isStreaming={msg.status === 'streaming'}
+                webSources={groundedSources}
+              />
             </div>
           )}
 
-          <SearchGroundingFooter webSearch={webSearch} />
+          <SearchGroundingFooter webSearch={webSearch} sources={groundedSources} />
 
           <DocumentCitationsFooter citations={documentCitations} />
 
