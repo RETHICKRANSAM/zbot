@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Z Chatbot">
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#090909" stroke="#3A3A3A" stroke-width="2" />
+  <path d="M19 20h26L25 44h20" fill="none" stroke="#F5F5F5" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

@@ -965,6 +965,51 @@ async def test_followup_skips_boilerplate_intro_and_uses_factual_subject() -> No
 
 
 @pytest.mark.asyncio
+async def test_followup_blocks_tanglish_and_mixed_script_assistant_contamination() -> None:
+    """Regression: Tanglish/mixed-script assistant text must never leak into English follow-up Tavily queries."""
+    from app.services.web_search_service import build_contextual_search_query
+
+    # 1. Prompt 5 -> Prompt 6 live production regression case (plural/topic follow-up)
+    history_agents = [
+        {"role": "user", "content": "Find the latest developments in autonomous AI agents."},
+        {
+            "role": "assistant",
+            "content": "Autonomous AI agents-la romba mukkiyமான latest developments 2024-2026 periods la vandhurukku.",
+        },
+        {"role": "user", "content": "What about their latest announcements?"},
+    ]
+    q_agents = build_contextual_search_query("What about their latest announcements?", history_agents)
+    assert q_agents == "autonomous AI agents — What about their latest announcements?"
+    assert "mukkiy" not in q_agents
+    assert "romba" not in q_agents
+    assert "vandhurukku" not in q_agents
+
+    # 2. Singular entity follow-up skips Tanglish assistant sentence and extracts clean English entity sentence
+    history_entity = [
+        {"role": "user", "content": "Who is Sundar Pichai?"},
+        {
+            "role": "assistant",
+            "content": "Vanakkam! Sundar Pichai-oda profile romba inspiring-a irukku. Sundar Pichai is the CEO of Alphabet and Google.",
+        },
+        {"role": "user", "content": "What is his latest announcement?"},
+    ]
+    q_entity = build_contextual_search_query("What is his latest announcement?", history_entity)
+    assert "Sundar Pichai is the CEO of Alphabet and Google." in q_entity
+    assert "Vanakkam" not in q_entity
+    assert "romba" not in q_entity
+
+    # 3. Genuine Tamil follow-up preserves Tamil subject context cleanly
+    history_tamil = [
+        {"role": "user", "content": "இன்றைய AI செய்திகள் என்ன?"},
+        {"role": "assistant", "content": "இன்று பல முக்கிய AI செய்திகள் வந்துள்ளன."},
+        {"role": "user", "content": "இதுல முதல் செய்தியை இன்னும் விரிவாக சொல்லு."},
+    ]
+    q_tamil = build_contextual_search_query("இதுல முதல் செய்தியை இன்னும் விரிவாக சொல்லு.", history_tamil)
+    assert "இன்றைய AI செய்திகள்" in q_tamil
+    assert "இதுல முதல் செய்தியை இன்னும் விரிவாக சொல்லு." in q_tamil
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "prompt",
     [

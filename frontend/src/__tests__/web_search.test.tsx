@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { Composer } from '../components/Composer';
 import { MessageList } from '../components/MessageList';
+import { Sidebar } from '../components/Sidebar';
 import type { ChatMessage, FeatureFlags } from '../types/api';
 
 const SEARCH_ENABLED_FLAGS: FeatureFlags = {
@@ -273,5 +274,77 @@ describe('Composer minimal toolbar', () => {
 
     const uploadBtn = screen.getByRole('button', { name: /upload image to edit/i });
     expect(uploadBtn).toBeInTheDocument();
+
+    // Form field accessibility attributes (id + name)
+    const composerInput = screen.getByRole('textbox', { name: /message input/i });
+    expect(composerInput).toHaveAttribute('id', 'chat-composer-input');
+    expect(composerInput).toHaveAttribute('name', 'message');
+  });
+
+  it('assigns unique id/name attributes to Composer model select and Sidebar search + closes mobile drawer on select', () => {
+    const onSelectConversation = vi.fn();
+    const onCloseMobile = vi.fn();
+    render(
+      <>
+        <Composer
+          value=""
+          onChange={() => {}}
+          onSend={() => {}}
+          onStop={() => {}}
+          isStreaming={false}
+          features={SEARCH_ENABLED_FLAGS}
+          models={['gemini-3.5-flash-lite', 'gemini-3.5-flash']}
+          selectedModel="gemini-3.5-flash-lite"
+          onSelectModel={vi.fn()}
+        />
+        <Sidebar
+          isOpen={true}
+          desktopOpen={true}
+          onCloseMobile={onCloseMobile}
+          conversations={[
+            {
+              id: 'conv-1',
+              user_id: 'u1',
+              title: 'AI News Chat',
+              created_at: '2026-12-29T00:00:00Z',
+              updated_at: '2026-12-29T00:00:00Z',
+            },
+          ]}
+          activeConversationId={null}
+          loading={false}
+          error={null}
+          searchQuery=""
+          onSearchChange={() => {}}
+          onRetryLoad={() => {}}
+          onNewChat={() => {}}
+          onSelectConversation={onSelectConversation}
+          onRenameConversation={async () => {}}
+          onDeleteConversation={async () => {}}
+          userEmail="user@example.com"
+          displayName="User"
+          isDark={true}
+          onToggleTheme={() => {}}
+          onOpenSettings={() => {}}
+          onSignOut={() => {}}
+        />
+      </>
+    );
+
+    const modelSelect = screen.getByRole('combobox', { name: /select ai model/i });
+    expect(modelSelect).toHaveAttribute('id', 'composer-model-select');
+    expect(modelSelect).toHaveAttribute('name', 'model');
+
+    const searchInputs = screen.getAllByRole('searchbox', { name: /search conversations/i });
+    expect(searchInputs.length).toBeGreaterThanOrEqual(2);
+    const ids = new Set(searchInputs.map((el) => el.getAttribute('id')));
+    expect(ids.size).toBe(searchInputs.length);
+    for (const input of searchInputs) {
+      expect(input).toHaveAttribute('name', 'conversation_search');
+    }
+
+    const mobileConvButtons = screen.getAllByRole('button', { name: 'AI News Chat' });
+    fireEvent.click(mobileConvButtons[mobileConvButtons.length - 1]);
+    expect(onSelectConversation).toHaveBeenCalledWith('conv-1');
+    expect(onCloseMobile).toHaveBeenCalled();
   });
 });

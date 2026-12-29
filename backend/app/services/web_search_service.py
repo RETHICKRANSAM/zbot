@@ -122,6 +122,52 @@ _NEWS_QUERY_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Singular person/entity follow-ups where extracting a named subject from prior_assistant helps
+# (e.g., "Who is the richest person?" -> "Elon Musk is..." -> "What is his net worth?").
+_SINGULAR_ENTITY_PRONOUN_PATTERN = re.compile(
+    r"(?:\b(?:he|him|his|she|her|hers|avar|avaru|avaroda|uska|uski|uske)\b|அவர்|இவர்|उनका|उसका)",
+    re.IGNORECASE,
+)
+
+# Identity questions in prior_user whose answer lives in prior_assistant.
+_IDENTITY_QUESTION_PATTERN = re.compile(
+    r"\b(?:who\s+(?:is|was|are)|which\s+(?:person|company|model|product|ceo|country)|what\s+is\s+the\s+name\s+of|yaar|kaun)\b",
+    re.IGNORECASE,
+)
+
+# Mixed-language romanized filler tokens (Tanglish/Hinglish) that should not contaminate English search queries.
+_MIXED_ROMANIZED_FILLER_PATTERN = re.compile(
+    r"(?:"
+    r"\b(?:romba|vandhurukku|vandhuruku|irukku|irukkinga|irukka|aagum|aaguthu|panradhu|pannalam|"
+    r"pannirukanga|sollunga|sollalam|solren|paakalam|teriyum|theriyum|kudukkum|kedaikkum|"
+    r"mukkiyamana|mukkiyam|ippodhaiku|naama|namma|indha|andha|epdi|eppadi|yenna|enna|"
+    r"sollu|pannu|pannunga|kooda|bahut|raha|rahi|karo|karenge|batao|samjhao|aapka)\b"
+    r"|\b[a-z]{3,}-(?:la|oda|kku|ku|nu|nga|da|di)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+# Mixed-script token (e.g. "mukkiyமான": Latin glued directly to non-Latin letters in one word).
+_MIXED_SCRIPT_TOKEN_PATTERN = re.compile(
+    r"(?:[A-Za-z][\u0900-\u0FFF\u0600-\u06FF\u3040-\u9FFF\uAC00-\uD7AF]|[\u0900-\u0FFF\u0600-\u06FF\u3040-\u9FFF\uAC00-\uD7AF][A-Za-z])"
+)
+
+_NON_LATIN_SCRIPT_PATTERN = re.compile(r"[\u0900-\u0FFF\u0600-\u06FF\u3040-\u9FFF\uAC00-\uD7AF]")
+
+# Leading verbose search/request boilerplate to strip when deriving a clean topic from prior_user.
+_USER_SEARCH_LEADIN_PATTERN = re.compile(
+    r"^\s*(?:"
+    r"search\s+(?:the\s+)?web\s+(?:for|about)\s+|"
+    r"search\s+online\s+(?:for|about)\s+|"
+    r"search\s+(?:for|about)\s+|"
+    r"look\s+up\s+(?:online\s+)?|"
+    r"find\s+(?:out\s+)?(?:the\s+)?(?:latest|recent|current|top|new)?\s*(?:news|updates?|developments?|announcements?|info|information)?\s*(?:about|on|in|for|regarding)?\s*|"
+    r"what\s+(?:are|is)\s+(?:the\s+)?(?:latest|recent|current)\s+(?:news|updates?|developments?|announcements?)\s*(?:about|on|in|for|regarding)?\s*|"
+    r"(?:tell|give|show)\s+me\s+(?:about\s+)?(?:the\s+)?(?:latest|recent|current)?\s*(?:news|updates?|developments?)?\s*(?:about|on|in|for)?\s*"
+    r")",
+    re.IGNORECASE,
+)
+
 # Boilerplate assistant greetings / intros that must NEVER be used as a search context hint.
 _ASSISTANT_BOILERPLATE_PATTERN = re.compile(
     r"(?:"
@@ -191,27 +237,77 @@ def _source_authority_score(domain: str | None) -> float:
     return 0.0
 
 
-def _extract_subject_hint(prior_assistant: str, prior_user: str) -> str:
-    """Extract a concise factual subject hint while skipping greetings and assistant boilerplate."""
+def _strip_markdown_noise(text: str) -> str:
+    cleaned = re.sub(r"\[(\d{1,2})\]", "", text or "")
+    cleaned = re.sub(r"[*_`]+", "", cleaned)
+    cleaned = re.sub(r"https?://\S+", "", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _strip_search_lead_in(text: str) -> str:
+    cleaned = _normalize_query(text).rstrip("?.!। ")
+    stripped = _USER_SEARCH_LEADIN_PATTERN.sub("", cleaned).strip(" :-–—")
+    # Also trim trailing filler like "sources oda sollu" / "with sources" / "search pannu"
+    stripped = re.sub(
+        r"\s*(?:with\s+sources?|sources?\s+oda\s+sollu|search\s+(?:pannu|pannunga|karo)|sollu|sollunga)\s*$",
+        "",
+        stripped,
+        flags=re.IGNORECASE,
+    ).strip(" :-–—?.!")
+    return stripped[:120].strip() if len(stripped) >= 3 else cleaned[:120].strip()
+
+
+def _is_contaminated_assistant_sentence(sentence: str, latest_prompt: str) -> bool:
+    """Return True if an assistant sentence contains boilerplate, mixed scripts, or Tanglish/Hinglish noise."""
+    if len(sentence) < 4:
+        return True
+    if _ASSISTANT_BOILERPLATE_PATTERN.search(sentence):
+        return True
+    if GREETING_OR_SMALLTALK_PATTERN.match(sentence) or MULTILINGUAL_GREETING_PATTERN.match(sentence):
+        return True
+    if _MIXED_SCRIPT_TOKEN_PATTERN.search(sentence):
+        return True
+    prompt_is_latin = not bool(_NON_LATIN_SCRIPT_PATTERN.search(latest_prompt or ""))
+    if prompt_is_latin and _NON_LATIN_SCRIPT_PATTERN.search(sentence):
+        return True
+    if prompt_is_latin and _MIXED_ROMANIZED_FILLER_PATTERN.search(sentence):
+        return True
+    return False
+
+
+def _clean_prior_user_topic(prior_user: str) -> str:
+    cleaned_user = _normalize_query(prior_user)
+    if (
+        not cleaned_user
+        or GREETING_OR_SMALLTALK_PATTERN.match(cleaned_user)
+        or MULTILINGUAL_GREETING_PATTERN.match(cleaned_user)
+    ):
+        return ""
+    return _strip_search_lead_in(cleaned_user)
+
+
+def _extract_subject_hint(prior_assistant: str, prior_user: str, latest_prompt: str = "") -> str:
+    """Extract a clean topic or entity hint without leaking greetings, Tanglish, or mixed-script assistant text."""
+    needs_entity_from_assistant = bool(
+        _SINGULAR_ENTITY_PRONOUN_PATTERN.search(latest_prompt or "")
+        or _IDENTITY_QUESTION_PATTERN.search(prior_user or "")
+    )
+    user_topic = _clean_prior_user_topic(prior_user)
+
+    # For topic/plural follow-ups (e.g. "What about their latest announcements?"), prefer the clean user topic
+    # so verbose or code-switched assistant prose never contaminates Tavily queries.
+    if user_topic and not needs_entity_from_assistant:
+        return user_topic
+
     if prior_assistant:
         for raw_sentence in re.split(r"(?<=[.!?।])\s+|\n+", prior_assistant):
-            sentence = re.sub(r"\s+", " ", raw_sentence).strip()
-            if len(sentence) < 4:
-                continue
-            if _ASSISTANT_BOILERPLATE_PATTERN.search(sentence):
-                continue
-            if GREETING_OR_SMALLTALK_PATTERN.match(sentence) or MULTILINGUAL_GREETING_PATTERN.match(sentence):
+            sentence = _strip_markdown_noise(raw_sentence)
+            if _is_contaminated_assistant_sentence(sentence, latest_prompt):
                 continue
             return sentence[:120].strip()
 
-    if prior_user:
-        cleaned_user = _normalize_query(prior_user)
-        if (
-            cleaned_user
-            and not GREETING_OR_SMALLTALK_PATTERN.match(cleaned_user)
-            and not MULTILINGUAL_GREETING_PATTERN.match(cleaned_user)
-        ):
-            return cleaned_user[:120].strip()
+    if user_topic:
+        return user_topic
 
     return ""
 
@@ -302,7 +398,7 @@ def build_contextual_search_query(latest_prompt: str, history_messages: list[dic
         if prior_user and prior_assistant:
             break
 
-    subject_hint = _extract_subject_hint(prior_assistant, prior_user)
+    subject_hint = _extract_subject_hint(prior_assistant, prior_user, cleaned)
     if not subject_hint:
         return cleaned
 

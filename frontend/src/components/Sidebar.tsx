@@ -146,6 +146,8 @@ export function Sidebar({
   useEffect(() => {
     if (!isOpen) {
       setDrawerEntered(false);
+      setEditingId(null);
+      setConfirmDeleteId(null);
       const prev = previousFocusRef.current;
       previousFocusRef.current = null;
       if (prev && typeof prev.focus === 'function' && prev.isConnected) {
@@ -374,6 +376,8 @@ export function Sidebar({
         <div className="relative">
           <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--z-text-muted)] pointer-events-none" />
           <input
+            id={isMobileDrawer ? 'sidebar-search-mobile' : 'sidebar-search'}
+            name="conversation_search"
             ref={isMobileDrawer === isOpen ? searchInputRef : undefined}
             type="search"
             value={searchQuery}
@@ -470,6 +474,8 @@ export function Sidebar({
                         className="flex items-center gap-1 p-1.5 rounded-xl bg-[var(--glass-bg-strong,var(--z-input-bg))] dark:bg-[var(--glass-bg-hover,var(--z-input-bg))] border border-[var(--z-border-strong)]"
                       >
                         <input
+                          id={isMobileDrawer ? 'sidebar-rename-mobile' : 'sidebar-rename'}
+                          name="conversation_title"
                           type="text"
                           autoFocus
                           value={editingTitle}
@@ -502,7 +508,7 @@ export function Sidebar({
                   return (
                     <div
                       key={conv.id}
-                      className={`group relative flex items-center gap-1.5 rounded-xl px-2.5 py-2 text-[13px] border transition-all duration-150 motion-reduce:transition-none ${
+                      className={`group relative flex items-center gap-1.5 rounded-xl px-2.5 py-0.5 text-[13px] border transition-all duration-150 motion-reduce:transition-none ${
                         isActive
                           ? 'bg-[var(--glass-bg-strong,var(--glass-bg-hover))] dark:bg-[var(--glass-bg-hover)] border-[var(--z-border-strong)] dark:border-[var(--glass-highlight)] text-[var(--z-text-primary)] font-medium shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]'
                           : 'border-transparent text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-strong,var(--glass-bg))] dark:hover:bg-[var(--glass-bg)] hover:border-[var(--z-border)]'
@@ -520,7 +526,7 @@ export function Sidebar({
                           onSelectConversation(conv.id);
                           onCloseMobile();
                         }}
-                        className="flex-1 min-w-0 text-left truncate focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] rounded"
+                        className="flex-1 min-w-0 min-h-[36px] py-1.5 text-left truncate touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] rounded"
                         title={conv.title}
                       >
                         {conv.title}

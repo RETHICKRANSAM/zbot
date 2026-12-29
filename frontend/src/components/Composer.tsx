@@ -1136,6 +1136,8 @@ export function Composer({
 
           <div className="flex items-end gap-2 px-1">
             <textarea
+              id="chat-composer-input"
+              name="message"
               ref={textareaRef}
               rows={1}
               value={value}
@@ -1196,6 +1198,8 @@ export function Composer({
               {features.documents && (
                 <>
                   <input
+                    id="composer-document-input"
+                    name="document_file"
                     ref={fileInputRef}
                     type="file"
                     accept=".pdf,.txt,.md,.csv,.json"
@@ -1220,6 +1224,8 @@ export function Composer({
               {imageGenerationEnabled && onUploadImage && (
                 <>
                   <input
+                    id="composer-image-input"
+                    name="image_file"
                     ref={imageInputRef}
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
@@ -1242,6 +1248,8 @@ export function Composer({
 
               {models && models.length > 0 && onSelectModel && (
                 <select
+                  id="composer-model-select"
+                  name="model"
                   aria-label="Select AI model"
                   value={selectedModel || models[0]}
                   disabled={isStreaming || disabled}
