@@ -514,10 +514,45 @@
   }
 
   .z-champagne-pulse,
-  .z-glow-pulse {
+  .z-glow-pulse,
+  .z-nap-zzz-1,
+  .z-nap-zzz-2,
+  .z-nap-breathe {
     animation: none !important;
     opacity: 1 !important;
+    transform: none !important;
   }
+}
+
+@keyframes zNapZzz1 {
+  0% { transform: translate(0, 3px) scale(0.84); opacity: 0; }
+  22% { opacity: 1; }
+  80% { opacity: 0.92; }
+  100% { transform: translate(4px, -9px) scale(1.06); opacity: 0; }
+}
+
+@keyframes zNapZzz2 {
+  0% { transform: translate(0, 2px) scale(0.7); opacity: 0; }
+  28% { opacity: 0.92; }
+  100% { transform: translate(6px, -11px) scale(1); opacity: 0; }
+}
+
+@keyframes zNapBreathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.12); }
+}
+
+.z-nap-zzz-1 {
+  animation: zNapZzz1 3s ease-in-out infinite;
+}
+
+.z-nap-zzz-2 {
+  animation: zNapZzz2 3s ease-in-out 1.25s infinite;
+}
+
+.z-nap-breathe {
+  transform-origin: 47px 65px;
+  animation: zNapBreathe 3.2s ease-in-out infinite;
 }
 
 /* Developer-friendly warm syntax highlighting — Champagne Crystal (light) & Smoked Mocha (dark) */
