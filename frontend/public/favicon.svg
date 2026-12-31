@@ -1,4 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Z Chatbot">
-  <rect x="2" y="2" width="60" height="60" rx="16" fill="#090909" stroke="#3A3A3A" stroke-width="2" />
-  <path d="M19 20h26L25 44h20" fill="none" stroke="#F5F5F5" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" />
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="#151311" stroke="#C5A77B" stroke-opacity="0.48" stroke-width="1.5" />
+  <rect x="5" y="5" width="54" height="54" rx="13" fill="none" stroke="#C5A77B" stroke-opacity="0.16" stroke-width="0.75" />
+  <path
+    d="M19 19h26v2.2L25.4 42.8H41c2 0 3.2-.8 3.9-2.8h1.6L45.4 45H18.4v-2.2L38 21.2H22.8c-2 0-3.1.8-3.7 2.8h-1.6L19 19Z"
+    fill="#F2E9DC"
+  />
 </svg>

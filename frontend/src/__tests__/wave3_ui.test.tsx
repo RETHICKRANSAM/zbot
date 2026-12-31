@@ -672,7 +672,7 @@ describe('Wave 3 App integration: pagination, auto-speak, TTS sliders, SSE citat
 
     // Alt+N starts new chat
     fireEvent.keyDown(window, { key: 'n', altKey: true });
-    expect(await screen.findByText('What can I help with?')).toBeInTheDocument();
+    expect(await screen.findByText(/What shall we explore\?/)).toBeInTheDocument();
   }, 15000);
 
   it('auto-speaks ONLY newly completed assistant messages (never historical), forwards voice sliders to TTS, renders SSE document citations, and stops stream on Esc', async () => {

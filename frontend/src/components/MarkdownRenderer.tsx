@@ -88,7 +88,7 @@ function linkifyInlineCitations(children: ReactNode, sources: readonly WebSearch
             title={label}
             aria-label={`Source ${num}: ${source.title}`}
             data-citation-index={num}
-            className="inline-flex items-center justify-center min-w-[1.25rem] h-[1.125rem] px-1 mx-0.5 -translate-y-0.5 align-middle rounded-md border border-[var(--z-border-strong)] bg-[var(--z-code-header)] text-[10px] font-semibold leading-none text-[var(--text-primary)] no-underline hover:bg-[var(--glass-bg-hover)] hover:border-[var(--z-accent)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="inline-flex items-center justify-center min-w-[1.2rem] h-[1.1rem] px-1 mx-0.5 -translate-y-0.5 align-middle rounded-[5px] border border-[var(--z-border-strong)] bg-[var(--z-accent-soft)] text-[10px] font-semibold leading-none tabular-nums text-[var(--z-text-primary)] no-underline hover:bg-[var(--z-accent)] hover:text-[var(--z-accent-contrast)] hover:border-[var(--z-accent)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             {num}
           </a>
@@ -180,10 +180,10 @@ function CodeBlock({ language, rawText, children }: CodeBlockProps) {
 
   return (
     <div className="my-4 rounded-2xl overflow-hidden border border-[var(--z-border)] bg-[var(--z-code-bg)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow-card)]">
-      <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-[var(--z-border)] bg-[var(--z-code-header)] text-xs text-[var(--text-secondary)]">
+      <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-[var(--z-border)] bg-[var(--z-code-header)] text-xs text-[var(--z-text-secondary)]">
         <div className="flex items-center gap-2 min-w-0">
           <Code2 className="w-3.5 h-3.5 text-[var(--z-accent)] shrink-0" />
-          <span className="font-mono font-medium lowercase truncate text-[var(--text-primary)]">
+          <span className="font-mono font-medium lowercase truncate text-[var(--z-text-primary)] tracking-[0.01em]">
             {language || 'text'}
           </span>
         </div>
@@ -191,7 +191,7 @@ function CodeBlock({ language, rawText, children }: CodeBlockProps) {
           type="button"
           onClick={handleCopy}
           aria-label="Copy code block"
-          className="inline-flex items-center gap-1.5 min-h-[28px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--glass-bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-all duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          className="inline-flex items-center gap-1.5 min-h-[28px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] transition-all duration-150 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
         >
           {copied ? (
             <>
@@ -206,7 +206,7 @@ function CodeBlock({ language, rawText, children }: CodeBlockProps) {
           )}
         </button>
       </div>
-      <pre className="p-4 overflow-x-auto text-[13px] leading-[1.65] font-mono text-[var(--text-primary)]">
+      <pre className="p-4 overflow-x-auto text-[13px] leading-[1.68] font-mono text-[var(--z-text-primary)]">
         {children}
       </pre>
     </div>
@@ -278,7 +278,7 @@ function MarkdownCode({ className, children, ...props }: ComponentPropsWithoutRe
 
   return (
     <code
-      className="px-1.5 py-0.5 rounded-md bg-[var(--z-code-header)] border border-[var(--z-border)] font-mono text-[13px] text-[var(--text-primary)]"
+      className="px-1.5 py-[1px] rounded-[6px] bg-[var(--z-code-header)] border border-[var(--z-border)] font-mono text-[0.86em] text-[var(--z-text-primary)]"
       {...props}
     >
       {children}
@@ -288,7 +288,7 @@ function MarkdownCode({ className, children, ...props }: ComponentPropsWithoutRe
 
 const MARKDOWN_COMPONENTS: Components = {
   p: ({ children }) => (
-    <p className="leading-[1.75] text-[var(--text-primary)]">
+    <p className="leading-[1.75] text-[var(--z-text-primary)]">
       <CitedText>{children}</CitedText>
     </p>
   ),
@@ -312,7 +312,7 @@ const MARKDOWN_COMPONENTS: Components = {
     </ol>
   ),
   li: ({ children }) => (
-    <li className="leading-[1.68] space-y-2">
+    <li className="leading-[1.72] space-y-2">
       <CitedText>{children}</CitedText>
     </li>
   ),
@@ -332,23 +332,23 @@ const MARKDOWN_COMPONENTS: Components = {
     return <input type={type} {...props} />;
   },
   h1: ({ children }) => (
-    <h1 className="text-xl font-semibold tracking-tight text-[var(--z-text-primary)] mt-6 mb-2.5">
+    <h1 className="font-editorial text-[26px] font-medium tracking-[-0.015em] leading-[1.2] text-[var(--z-text-primary)] mt-6 first:mt-0 mb-2.5">
       <CitedText>{children}</CitedText>
     </h1>
   ),
   h2: ({ children }) => (
-    <h2 className="text-lg font-semibold tracking-tight text-[var(--z-text-primary)] mt-5 mb-2">
+    <h2 className="text-[18px] font-semibold tracking-[-0.01em] leading-[1.3] text-[var(--z-text-primary)] mt-5 first:mt-0 mb-2">
       <CitedText>{children}</CitedText>
     </h2>
   ),
   h3: ({ children }) => (
-    <h3 className="text-base font-semibold tracking-tight text-[var(--z-text-primary)] mt-4 mb-1.5">
+    <h3 className="text-[15.5px] font-semibold tracking-[-0.005em] leading-[1.35] text-[var(--z-text-primary)] mt-4 first:mt-0 mb-1.5">
       <CitedText>{children}</CitedText>
     </h3>
   ),
-  hr: () => <hr className="my-5 border-0 border-t border-[var(--z-border)]" />,
+  hr: () => <hr className="my-6 border-0 border-t border-[var(--z-border)]" />,
   blockquote: ({ children }) => (
-    <blockquote className="border-l-2 border-[var(--accent-silver)] bg-[var(--glass-bg)] py-2.5 pr-4 pl-4 rounded-r-xl italic text-[var(--text-secondary)] space-y-2">
+    <blockquote className="border-l-2 border-[var(--z-accent)] bg-[var(--z-accent-soft)] py-2.5 pr-4 pl-4 rounded-r-xl italic text-[var(--z-text-secondary)] space-y-2">
       <CitedText>{children}</CitedText>
     </blockquote>
   ),
@@ -357,7 +357,7 @@ const MARKDOWN_COMPONENTS: Components = {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="text-[var(--z-accent)] underline decoration-[var(--z-border-strong)] underline-offset-4 hover:text-[var(--text-primary)] hover:decoration-[var(--z-accent)] transition-colors duration-150"
+      className="text-[var(--z-text-primary)] underline decoration-[var(--z-accent)] decoration-1 underline-offset-[3px] hover:decoration-2 hover:text-[var(--z-accent)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] rounded-sm"
     >
       {children}
     </a>
@@ -368,17 +368,17 @@ const MARKDOWN_COMPONENTS: Components = {
     </div>
   ),
   tr: ({ children }) => (
-    <tr className="last:[&>td]:border-b-0 hover:bg-[var(--z-surface-hover)] transition-colors">
+    <tr className="last:[&>td]:border-b-0 hover:bg-[var(--z-surface-hover)] transition-colors duration-150">
       {children}
     </tr>
   ),
   th: ({ children }) => (
-    <th className="border-b border-r last:border-r-0 border-[var(--z-border)] bg-[var(--z-code-header)] px-4 py-2.5 text-left font-semibold text-[var(--text-primary)] [&_code]:whitespace-nowrap">
+    <th className="border-b border-r last:border-r-0 border-[var(--z-border)] bg-[var(--z-code-header)] px-4 py-2.5 text-left text-xs font-semibold uppercase tracking-[0.04em] text-[var(--z-text-primary)] [&_code]:whitespace-nowrap">
       <CitedText>{children}</CitedText>
     </th>
   ),
   td: ({ children }) => (
-    <td className="border-b border-r last:border-r-0 border-[var(--z-border)] px-4 py-2.5 text-[var(--text-primary)] [&_code]:whitespace-nowrap">
+    <td className="border-b border-r last:border-r-0 border-[var(--z-border)] px-4 py-2.5 text-[var(--z-text-primary)] [&_code]:whitespace-nowrap">
       <CitedText>{children}</CitedText>
     </td>
   ),
@@ -415,7 +415,7 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
     <WebSourcesContext.Provider value={webSources}>
       <div
         data-streaming={isStreaming && content ? 'true' : undefined}
-        className={`prose-container text-[15px] leading-[1.75] break-words space-y-4 text-[var(--text-primary)] ${streamingCursorClasses}`}
+        className={`prose-container text-[15px] leading-[1.75] break-words space-y-4 text-[var(--z-text-primary)] ${streamingCursorClasses}`}
       >
         <ReactMarkdown
           remarkPlugins={REMARK_PLUGINS}

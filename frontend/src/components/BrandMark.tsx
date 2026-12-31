@@ -1,5 +1,3 @@
-import { useId } from 'react';
-
 interface BrandMarkProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   glow?: boolean;
@@ -7,23 +5,30 @@ interface BrandMarkProps {
 }
 
 const SIZE_CLASSES: Record<NonNullable<BrandMarkProps['size']>, string> = {
-  xs: 'w-7 h-7 rounded-lg',
-  sm: 'w-8 h-8 rounded-xl',
-  md: 'w-10 h-10 rounded-xl',
-  lg: 'w-12 h-12 rounded-2xl',
-  xl: 'w-14 h-14 rounded-2xl',
+  xs: 'w-7 h-7 rounded-[9px]',
+  sm: 'w-8 h-8 rounded-[10px]',
+  md: 'w-10 h-10 rounded-[12px]',
+  lg: 'w-12 h-12 rounded-[14px]',
+  xl: 'w-14 h-14 rounded-[16px]',
 };
 
-const ICON_CLASSES: Record<NonNullable<BrandMarkProps['size']>, string> = {
-  xs: 'w-3.5 h-3.5',
-  sm: 'w-4 h-4',
-  md: 'w-5 h-5',
-  lg: 'w-6 h-6',
-  xl: 'w-7 h-7',
+const GLYPH_CLASSES: Record<NonNullable<BrandMarkProps['size']>, string> = {
+  xs: 'text-[17px] leading-none',
+  sm: 'text-[20px] leading-none',
+  md: 'text-[25px] leading-none',
+  lg: 'text-[30px] leading-none',
+  xl: 'text-[36px] leading-none',
+};
+
+const INSET_CLASSES: Record<NonNullable<BrandMarkProps['size']>, string> = {
+  xs: 'inset-[2px] rounded-[7px]',
+  sm: 'inset-[2.5px] rounded-[7.5px]',
+  md: 'inset-[3px] rounded-[9px]',
+  lg: 'inset-[3.5px] rounded-[10.5px]',
+  xl: 'inset-[4px] rounded-[12px]',
 };
 
 export function BrandMark({ size = 'sm', glow = false, className = '' }: BrandMarkProps) {
-  const gradId = useId();
   const isHeroSize = size === 'lg' || size === 'xl';
   const useBackdropBlur = size !== 'xs' && size !== 'sm';
 
@@ -34,42 +39,29 @@ export function BrandMark({ size = 'sm', glow = false, className = '' }: BrandMa
           aria-hidden="true"
           className={
             isHeroSize
-              ? 'absolute -inset-5 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.95)_0%,rgba(174,182,195,0.28)_55%,transparent_100%)] dark:bg-none dark:bg-white/[0.14] blur-2xl z-glow-pulse motion-reduce:animate-none pointer-events-none'
-              : 'absolute -inset-1.5 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.9)_0%,rgba(174,182,195,0.22)_58%,transparent_100%)] dark:bg-none dark:bg-white/[0.08] blur-lg z-glow-pulse motion-reduce:animate-none pointer-events-none'
+              ? 'absolute -inset-5 rounded-full bg-[radial-gradient(circle,rgba(197,167,123,0.28)_0%,rgba(214,195,160,0.12)_52%,transparent_76%)] dark:bg-[radial-gradient(circle,rgba(197,167,123,0.22)_0%,rgba(73,57,47,0.14)_52%,transparent_76%)] blur-2xl z-glow-pulse motion-reduce:animate-none pointer-events-none'
+              : 'absolute -inset-1.5 rounded-full bg-[radial-gradient(circle,rgba(197,167,123,0.24)_0%,rgba(214,195,160,0.08)_58%,transparent_80%)] dark:bg-[radial-gradient(circle,rgba(197,167,123,0.18)_0%,transparent_72%)] blur-lg z-glow-pulse motion-reduce:animate-none pointer-events-none'
           }
         />
       )}
       <div
         aria-hidden="true"
-        className={`relative inline-flex items-center justify-center overflow-hidden ${
-          useBackdropBlur ? 'backdrop-blur-[20px] saturate-[180%]' : ''
-        } bg-[rgba(255,255,255,0.46)] dark:bg-[rgba(255,255,255,0.06)] border border-[rgba(255,255,255,0.88)] dark:border-[var(--glass-border)] shadow-[inset_0_1.5px_1px_#FFFFFF,inset_1px_0_0_rgba(255,255,255,0.75),0_0_0_1px_rgba(140,150,168,0.22),0_12px_28px_-10px_rgba(32,35,43,0.18)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_10px_28px_-8px_rgba(0,0,0,0.75)] ${SIZE_CLASSES[size]}`}
+        className={`relative inline-flex items-center justify-center overflow-hidden select-none ${
+          useBackdropBlur ? 'backdrop-blur-[16px] saturate-[125%]' : ''
+        } bg-[rgba(255,255,255,0.68)] dark:bg-[rgba(41,34,31,0.78)] border border-[rgba(165,139,97,0.34)] dark:border-[rgba(197,167,123,0.32)] shadow-[inset_0_1px_0_rgba(255,255,255,0.88),0_10px_24px_-12px_rgba(36,34,31,0.20)] dark:shadow-[inset_0_1px_0_rgba(242,233,220,0.12),0_12px_28px_-10px_rgba(0,0,0,0.65)] ${SIZE_CLASSES[size]}`}
       >
-        <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(255,255,255,0.68)_0%,rgba(255,255,255,0.12)_48%,rgba(255,255,255,0.34)_100%)] dark:bg-[radial-gradient(circle_at_30%_16%,rgba(255,255,255,0.16),transparent_62%)] pointer-events-none" />
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          className={`relative text-[#20232B] dark:text-[#F5F5F5] ${ICON_CLASSES[size]}`}
-          xmlns="http://www.w3.org/2000/svg"
+        <div className="absolute inset-0 bg-[linear-gradient(145deg,rgba(255,255,255,0.65)_0%,rgba(214,195,160,0.10)_54%,rgba(255,255,255,0.24)_100%)] dark:bg-[linear-gradient(145deg,rgba(197,167,123,0.12)_0%,rgba(41,34,31,0.06)_52%,rgba(21,19,17,0.28)_100%)] pointer-events-none" />
+        <div
+          className={`absolute border border-[rgba(165,139,97,0.16)] dark:border-[rgba(197,167,123,0.14)] pointer-events-none ${INSET_CLASSES[size]}`}
+        />
+        <span
+          className={`relative font-editorial font-medium tracking-[-0.02em] text-[#24221F] dark:text-[#F2E9DC] -translate-y-[0.03em] ${GLYPH_CLASSES[size]}`}
         >
-          <defs>
-            <linearGradient id={gradId} x1="5" y1="6" x2="19" y2="18" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stopColor="currentColor" stopOpacity="1" />
-              <stop offset="55%" stopColor="currentColor" stopOpacity="0.82" />
-              <stop offset="100%" stopColor="currentColor" stopOpacity="0.62" />
-            </linearGradient>
-          </defs>
-          <path
-            d="M6.5 7H17.5L6.5 17H17.5"
-            stroke={`url(#${gradId})`}
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-          <circle cx="17.5" cy="7" r="1.2" fill="currentColor" />
-          <circle cx="6.5" cy="17" r="1.1" fill="currentColor" fillOpacity="0.7" />
-        </svg>
+          Z
+        </span>
       </div>
     </div>
   );
 }
+
+export const ZBrandMark = BrandMark;

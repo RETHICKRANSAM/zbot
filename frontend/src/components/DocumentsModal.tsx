@@ -257,7 +257,7 @@ export function DocumentsModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="documents-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] bg-[#080808]/45 dark:bg-[#080808]/65 backdrop-blur-[6px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] bg-black/35 dark:bg-black/60 backdrop-blur-[8px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) handleRequestClose();
       }}
@@ -265,20 +265,24 @@ export function DocumentsModal({
       <div
         ref={dialogPanelRef}
         tabIndex={-1}
-        className="z-glass-modal w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl text-[var(--z-text-primary)] focus:outline-none z-fade-up motion-reduce:animate-none"
+        className="z-glass-modal w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden rounded-[24px] text-[var(--z-text-primary)] focus:outline-none z-fade-up motion-reduce:animate-none"
       >
-        <div className="sticky top-0 z-10 shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--z-border)] bg-[var(--glass-bg-strong)]">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <FileText className="w-5 h-5 shrink-0 text-[var(--z-accent)]" aria-hidden="true" />
-            <h2
-              id="documents-modal-title"
-              className="text-lg font-semibold tracking-tight text-[var(--z-text-primary)] truncate"
-            >
-              Documents
-            </h2>
-            <span className="px-2 py-0.5 rounded-full border border-[var(--z-border)] bg-[var(--glass-bg)] text-xs font-medium text-[var(--z-text-secondary)] shrink-0">
-              {documents.length}
+        <div className="sticky top-0 z-10 shrink-0 flex items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-[var(--z-border)] bg-[var(--glass-bg-strong)] backdrop-blur-md">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="h-9 w-9 rounded-xl border border-[var(--z-border)] bg-[var(--z-accent-soft)] inline-flex items-center justify-center shrink-0">
+              <FileText className="w-4 h-4 text-[var(--z-accent)]" aria-hidden="true" />
             </span>
+            <div className="min-w-0 flex items-baseline gap-2.5">
+              <h2
+                id="documents-modal-title"
+                className="font-editorial text-[26px] font-medium leading-none tracking-[-0.015em] text-[var(--z-text-primary)] truncate"
+              >
+                Documents
+              </h2>
+              <span className="px-2 py-0.5 rounded-full border border-[var(--z-border)] bg-[var(--glass-bg)] text-[11px] font-medium text-[var(--z-text-secondary)] shrink-0">
+                {documents.length}
+              </span>
+            </div>
           </div>
           <button
             ref={closeButtonRef}
@@ -286,9 +290,9 @@ export function DocumentsModal({
             disabled={isBusy}
             onClick={handleRequestClose}
             aria-label="Close documents"
-            className="h-9 w-9 inline-flex items-center justify-center rounded-xl text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors motion-reduce:transition-none shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="h-9 w-9 inline-flex items-center justify-center rounded-full border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors motion-reduce:transition-none shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -298,6 +302,7 @@ export function DocumentsModal({
             <input
               ref={fileInputRef}
               id="documents-file-input"
+              name="document_file"
               type="file"
               accept={ALLOWED_EXTENSIONS.join(',')}
               disabled={uploading}
@@ -312,18 +317,20 @@ export function DocumentsModal({
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
-              className={`w-full rounded-xl border border-dashed px-4 py-7 text-center transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-60 disabled:cursor-not-allowed ${
+              className={`w-full rounded-2xl border border-dashed px-4 py-8 text-center transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-60 disabled:cursor-not-allowed ${
                 dragging
-                  ? 'border-[var(--z-accent)] bg-[var(--glass-bg-strong)]'
-                  : 'border-[var(--z-border-strong)] bg-[var(--glass-bg)] hover:bg-[var(--z-surface-hover)] hover:border-[var(--z-accent)]'
+                  ? 'border-[var(--z-accent)] bg-[var(--z-accent-soft)]'
+                  : 'border-[var(--z-border-strong)] bg-[var(--glass-bg)] hover:bg-[var(--glass-bg-hover)] hover:border-[var(--z-accent)]'
               }`}
             >
-              <div className="flex flex-col items-center justify-center gap-2">
-                {uploading ? (
-                  <Loader2 className="w-6 h-6 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
-                ) : (
-                  <Upload className="w-6 h-6 text-[var(--z-accent)]" aria-hidden="true" />
-                )}
+              <div className="flex flex-col items-center justify-center gap-2.5">
+                <span className="h-11 w-11 rounded-2xl border border-[var(--z-border)] bg-[var(--z-accent-soft)] inline-flex items-center justify-center">
+                  {uploading ? (
+                    <Loader2 className="w-5 h-5 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
+                  ) : (
+                    <Upload className="w-5 h-5 text-[var(--z-accent)]" aria-hidden="true" />
+                  )}
+                </span>
                 <p className="text-sm font-medium text-[var(--z-text-primary)]">
                   {uploading
                     ? 'Uploading and indexing document...'

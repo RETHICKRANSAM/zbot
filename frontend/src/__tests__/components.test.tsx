@@ -275,13 +275,14 @@ describe('Monochrome Glassmorphism Redesign UI', () => {
       />
     );
 
-    expect(screen.getByText('What can I help with?')).toBeInTheDocument();
-    expect(screen.getByText('Think, explore, create and discover with Z.')).toBeInTheDocument();
-    expect(screen.getByText('Explain a concept')).toBeInTheDocument();
-    expect(screen.getByText('Write something')).toBeInTheDocument();
-    expect(screen.getByText('Help me code')).toBeInTheDocument();
+    expect(screen.getByText(/intelligence, refined\./i)).toBeInTheDocument();
+    expect(screen.getByText(/What shall we explore\?/)).toBeInTheDocument();
+    expect(screen.getByText('Think deeper. Create freely. Discover more.')).toBeInTheDocument();
+    expect(screen.getByText('Explore a topic')).toBeInTheDocument();
+    expect(screen.getByText('Build something')).toBeInTheDocument();
+    expect(screen.getByText('Learn with Z')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByText('Explore an idea'));
+    fireEvent.click(screen.getByText('Search the web'));
     expect(onSelectPrompt).toHaveBeenCalledTimes(1);
   });
 
@@ -582,7 +583,7 @@ describe('Pearl-White Light Theme & Monochrome Compliance', () => {
     });
   });
 
-  it('defines exact Pearl-White light theme tokens under :where(:root, .light) while preserving .dark obsidian tokens', async () => {
+  it('defines exact ZENITH GLASS light (Champagne Crystal) and dark (Smoked Mocha) theme tokens under :where(:root, .light) and .dark', async () => {
     const nodeFsSpecifier = 'node:fs';
     const nodePathSpecifier = 'node:path';
     const fs = (await import(/* @vite-ignore */ nodeFsSpecifier)) as {
@@ -611,23 +612,31 @@ describe('Pearl-White Light Theme & Monochrome Compliance', () => {
     const darkBlock = darkBlockMatch![1];
 
     expect(lightBlock).toContain('color-scheme: light;');
-    expect(lightBlock).toContain('--bg-primary: #F8F9FC;');
-    expect(lightBlock).toContain('--bg-secondary: #F1F3F6;');
-    expect(lightBlock).toContain('--glass-bg: rgba(255, 255, 255, 0.62);');
-    expect(lightBlock).toContain('--glass-bg-strong: rgba(255, 255, 255, 0.82);');
-    expect(lightBlock).toContain('--glass-border: rgba(255, 255, 255, 0.85);');
-    expect(lightBlock).toContain('--glass-highlight: rgba(255, 255, 255, 0.95);');
-    expect(lightBlock).toContain('--text-primary: #20232B;');
-    expect(lightBlock).toContain('--text-secondary: #747B88;');
-    expect(lightBlock).toContain('--accent-silver: #AEB6C3;');
-    expect(lightBlock).toContain('--input-bg: rgba(255, 255, 255, 0.75);');
+    expect(lightBlock).toContain('--bg-primary: #F7F5F0;');
+    expect(lightBlock).toContain('--bg-secondary: #EAE4D8;');
+    expect(lightBlock).toContain('--glass-bg: rgba(255, 255, 255, 0.55);');
+    expect(lightBlock).toContain('--glass-bg-strong: rgba(255, 255, 255, 0.72);');
+    expect(lightBlock).toContain('--glass-border: rgba(165, 139, 97, 0.18);');
+    expect(lightBlock).toContain('--text-primary: #24221F;');
+    expect(lightBlock).toContain('--text-secondary: #5E574D;');
+    expect(lightBlock).toContain('--accent-silver: #A58B61;');
+    expect(lightBlock).toContain('--z-champagne: #D6C3A0;');
+    expect(lightBlock).toContain('--z-text-muted: #665E53;');
+    expect(lightBlock).toContain('--z-accent: #7A6340;');
 
     expect(darkBlock).toContain('color-scheme: dark;');
-    expect(darkBlock).toContain('--bg-primary: #080808;');
-    expect(darkBlock).toContain('--bg-secondary: #111111;');
-    expect(darkBlock).toContain('--text-primary: #F5F5F5;');
-    expect(darkBlock).toContain('--text-secondary: #A0A0A0;');
-    expect(darkBlock).toContain('--accent-silver: #C8C8C8;');
+    expect(darkBlock).toContain('--bg-primary: #151311;');
+    expect(darkBlock).toContain('--bg-secondary: #29221F;');
+    expect(darkBlock).toContain('--glass-bg: rgba(41, 34, 31, 0.64);');
+    expect(darkBlock).toContain('--text-primary: #F2E9DC;');
+    expect(darkBlock).toContain('--text-secondary: #B0A397;');
+    expect(darkBlock).toContain('--accent-silver: #C5A77B;');
+    expect(darkBlock).toContain('--z-champagne: #C5A77B;');
+    expect(darkBlock).toContain('--z-mocha: #49392F;');
+    expect(darkBlock).toContain('--z-text-muted: #9F9184;');
+
+    expect(indexCss).toContain('.font-editorial');
+    expect(indexCss).toContain('Cormorant Garamond');
   });
 
   it('toggles light/dark/system via useTheme & SettingsModal controls and persists zchatbot-theme across reloads', async () => {
@@ -871,7 +880,7 @@ describe('Pearl-White Light Theme & Monochrome Compliance', () => {
       </div>
     );
 
-    expect(screen.getByText('What can I help with?')).toBeInTheDocument();
+    expect(screen.getByText(/What shall we explore\?/)).toBeInTheDocument();
     assertMonochromeDom(welcomeRender.container);
     welcomeRender.unmount();
 
@@ -910,5 +919,169 @@ describe('Pearl-White Light Theme & Monochrome Compliance', () => {
     expect(screen.getByText('Pearl-White Theme')).toBeInTheDocument();
     expect(screen.getByText('Web search completed.')).toBeInTheDocument();
     assertMonochromeDom(chatRender.container);
+  });
+
+  it('renders dynamic editorial greeting based on local time of day', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date(2026, 11, 31, 9, 30, 0));
+      const { unmount: unmountMorning } = render(
+        <MessageList
+          messages={[]}
+          loading={false}
+          error={null}
+          isStreaming={false}
+          retryNotice={null}
+          onRetryLoad={() => {}}
+          onSelectPrompt={() => {}}
+          onRegenerate={() => {}}
+        />
+      );
+      expect(screen.getByText(/Good morning\./)).toBeInTheDocument();
+      unmountMorning();
+
+      vi.setSystemTime(new Date(2026, 11, 31, 14, 15, 0));
+      const { unmount: unmountAfternoon } = render(
+        <MessageList
+          messages={[]}
+          loading={false}
+          error={null}
+          isStreaming={false}
+          retryNotice={null}
+          onRetryLoad={() => {}}
+          onSelectPrompt={() => {}}
+          onRegenerate={() => {}}
+        />
+      );
+      expect(screen.getByText(/Good afternoon\./)).toBeInTheDocument();
+      unmountAfternoon();
+
+      vi.setSystemTime(new Date(2026, 11, 31, 20, 45, 0));
+      render(
+        <MessageList
+          messages={[]}
+          loading={false}
+          error={null}
+          isStreaming={false}
+          retryNotice={null}
+          onRetryLoad={() => {}}
+          onSelectPrompt={() => {}}
+          onRegenerate={() => {}}
+        />
+      );
+      expect(screen.getByText(/Good evening\./)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('falls back to a monogram initial when a web search source favicon fails to load', () => {
+    const messages: ChatMessage[] = [
+      {
+        id: 'u-fav',
+        conversation_id: 'c-fav',
+        user_id: 'user-1',
+        role: 'user',
+        content: 'Latest release notes?',
+        model: null,
+        status: 'completed',
+        created_at: '2026-12-31T08:00:00Z',
+        updated_at: '2026-12-31T08:00:00Z',
+        metadata: {},
+      },
+      {
+        id: 'a-fav',
+        conversation_id: 'c-fav',
+        user_id: 'user-1',
+        role: 'assistant',
+        content: 'Here is the summary [1].',
+        model: 'gemini-3.5-flash-lite',
+        status: 'completed',
+        created_at: '2026-12-31T08:00:02Z',
+        updated_at: '2026-12-31T08:00:02Z',
+        metadata: {
+          web_search: {
+            status: 'grounded',
+            queries: ['release notes'],
+            sources: [
+              {
+                title: 'Example Docs',
+                uri: 'https://docs.example.org/releases',
+                domain: 'docs.example.org',
+                published_date: '2026-12-01',
+              },
+            ],
+          },
+        },
+      },
+    ];
+
+    const { container } = render(
+      <MessageList
+        messages={messages}
+        loading={false}
+        error={null}
+        isStreaming={false}
+        retryNotice={null}
+        onRetryLoad={() => {}}
+        onSelectPrompt={() => {}}
+        onRegenerate={() => {}}
+      />
+    );
+
+    const toggle = screen.queryByRole('button', { name: /Sources \(1\)/i });
+    if (toggle && toggle.getAttribute('aria-expanded') === 'false') {
+      fireEvent.click(toggle);
+    }
+
+    const img = container.querySelector('img[src*="favicons"]') as HTMLImageElement | null;
+    expect(img).not.toBeNull();
+    fireEvent.error(img!);
+    expect(container.querySelector('img[src*="favicons"]')).toBeNull();
+    expect(screen.getByText('D')).toBeInTheDocument();
+  });
+
+  it('renders the collapsed icon-only desktop sidebar rail and expands on search click', () => {
+    const onCollapseDesktop = vi.fn();
+    const onNewChat = vi.fn();
+    const onOpenSettings = vi.fn();
+
+    const { container } = render(
+      <Sidebar
+        isOpen={false}
+        desktopOpen={false}
+        onCloseMobile={() => {}}
+        onCollapseDesktop={onCollapseDesktop}
+        conversations={[]}
+        activeConversationId={null}
+        loading={false}
+        error={null}
+        searchQuery=""
+        onSearchChange={() => {}}
+        onRetryLoad={() => {}}
+        onNewChat={onNewChat}
+        onSelectConversation={() => {}}
+        onRenameConversation={async () => {}}
+        onDeleteConversation={async () => {}}
+        userEmail="alice@example.com"
+        displayName="Alice"
+        isDark={false}
+        onToggleTheme={() => {}}
+        onOpenSettings={onOpenSettings}
+        onSignOut={() => {}}
+      />
+    );
+
+    const aside = container.querySelector('aside');
+    expect(aside).toHaveAttribute('data-collapsed', 'true');
+    const rail = container.querySelector('[data-rail="true"]');
+    expect(rail).not.toBeNull();
+    expect(rail?.className).toContain('w-[68px]');
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Chat' }));
+    expect(onNewChat).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Search conversations' }));
+    expect(onCollapseDesktop).toHaveBeenCalledTimes(1);
   });
 });

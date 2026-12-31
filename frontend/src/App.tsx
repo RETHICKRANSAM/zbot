@@ -2817,12 +2817,12 @@ export function App() {
     return (
       <div className="relative min-h-dvh flex items-center justify-center overflow-hidden px-[max(1rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] z-obsidian-backdrop text-[var(--z-text-secondary)]">
         <div aria-hidden="true" className="z-light-glass-orbs" />
-        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-65 dark:opacity-75" />
-        <div className="relative flex flex-col items-center gap-3.5 text-sm font-medium z-fade-up motion-reduce:animate-none">
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid" />
+        <div className="relative flex flex-col items-center gap-4 text-sm font-medium z-fade-up motion-reduce:animate-none">
           <BrandMark size="lg" glow />
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-[var(--z-border-strong)] dark:border-[var(--glass-border)] bg-[var(--glass-bg-strong,var(--glass-bg))] dark:bg-[var(--glass-bg)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow-card)]">
+          <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full border border-[var(--z-border)] bg-[var(--glass-bg-strong)] shadow-[var(--z-shadow-card)]">
             <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
-            <span className="text-[var(--z-text-primary)]">Initializing Z Workspace...</span>
+            <span className="text-[var(--z-text-primary)] tracking-[0.01em]">Initializing Z Workspace...</span>
           </div>
         </div>
       </div>
@@ -2857,12 +2857,13 @@ export function App() {
   return (
     <div className="relative flex h-dvh overflow-hidden z-obsidian-backdrop text-[var(--z-text-primary)]">
       <div aria-hidden="true" className="z-light-glass-orbs" />
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid opacity-65 dark:opacity-75" />
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid" />
 
       <Sidebar
         isOpen={mobileSidebarOpen}
         desktopOpen={desktopSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
+        onCollapseDesktop={() => setDesktopSidebarOpen((prev) => !prev)}
         conversations={conversations}
         activeConversationId={activeConversationId}
         loading={convsLoading}
@@ -2899,16 +2900,16 @@ export function App() {
       />
 
       <div className="relative flex-1 flex flex-col min-w-0 h-full overflow-hidden">
-        {/* Overlaid Compact Frosted Glass Header */}
+        {/* Slim Understated Floating Glass Header */}
         <div className="pointer-events-none absolute top-0 inset-x-0 z-30 flex flex-col">
           <header className="pointer-events-auto z-glass-header pt-[env(safe-area-inset-top)]">
-            <div className="h-[52px] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-5 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
+            <div className="h-[54px] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] sm:px-6 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2.5 flex-1 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMobileSidebarOpen(true)}
                   aria-label="Open sidebar"
-                  className="lg:hidden shrink-0 p-2 rounded-xl border border-transparent hover:border-[var(--z-border-strong)] dark:hover:border-[var(--glass-border,var(--z-border))] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="lg:hidden shrink-0 inline-flex items-center justify-center w-10 h-10 -ml-1 rounded-xl border border-transparent hover:border-[var(--z-border)] text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-all motion-reduce:transition-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <Menu className="w-4 h-4" />
                 </button>
@@ -2917,7 +2918,7 @@ export function App() {
                   onClick={() => setDesktopSidebarOpen((prev) => !prev)}
                   aria-label={desktopSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
                   title={desktopSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
-                  className="hidden lg:inline-flex shrink-0 p-2 rounded-xl border border-transparent hover:border-[var(--z-border-strong)] dark:hover:border-[var(--glass-border,var(--z-border))] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="hidden lg:inline-flex shrink-0 items-center justify-center w-8 h-8 rounded-xl border border-transparent hover:border-[var(--z-border)] text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   {desktopSidebarOpen ? (
                     <PanelLeftClose className="w-4 h-4" />
@@ -2926,64 +2927,51 @@ export function App() {
                   )}
                 </button>
 
-                {!desktopSidebarOpen && (
-                  <BrandMark size="xs" className="hidden lg:inline-flex shrink-0" />
-                )}
-
                 <div className="flex items-center gap-2 min-w-0">
-                  <span
-                    aria-hidden="true"
-                    className={`w-1.5 h-1.5 rounded-full shrink-0 transition-all motion-reduce:transition-none ${
-                      isStreaming
-                        ? 'bg-[var(--z-highlight)] animate-pulse motion-reduce:animate-none shadow-[0_0_8px_var(--z-highlight)]'
-                        : 'bg-[var(--accent-silver,var(--z-accent))]/60'
-                    }`}
-                  />
-                  <h1 className="text-[13px] sm:text-sm font-semibold tracking-tight truncate text-[var(--z-text-primary)]">
+                  {isStreaming && (
+                    <span
+                      aria-hidden="true"
+                      className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--z-accent)] animate-pulse motion-reduce:animate-none"
+                    />
+                  )}
+                  <h1 className="text-[13.5px] sm:text-sm font-medium tracking-[-0.01em] truncate text-[var(--z-text-primary)]">
                     {workspaceMode === 'images' ? 'Image Studio' : activeConversation?.title || 'New Chat'}
                   </h1>
+                  {isStreaming && (
+                    <span className="hidden sm:inline text-[11px] text-[var(--z-text-muted)] tracking-[0.02em] shrink-0">
+                      Thinking...
+                    </span>
+                  )}
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 shrink-0">
                 {imageGenerationEnabled && (
-                  <div
-                    role="tablist"
-                    aria-label="Workspace mode"
-                    className="inline-flex p-0.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg,var(--z-input-bg))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]"
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceMode(workspaceMode === 'images' ? 'chat' : 'images')}
+                    aria-label={workspaceMode === 'images' ? 'Back to chat' : 'Open Image Studio'}
+                    title={workspaceMode === 'images' ? 'Back to chat' : 'Image Studio'}
+                    className={`inline-flex items-center justify-center gap-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 sm:px-2.5 sm:py-1.5 rounded-xl border text-xs font-medium transition-all motion-reduce:transition-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
+                      workspaceMode === 'images'
+                        ? 'bg-[var(--z-accent-soft)] border-[var(--z-border-strong)] text-[var(--z-text-primary)]'
+                        : 'border-transparent text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)]'
+                    }`}
                   >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={workspaceMode === 'chat'}
-                      aria-label="Chat"
-                      onClick={() => setWorkspaceMode('chat')}
-                      className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
-                        workspaceMode === 'chat'
-                          ? 'bg-[var(--glass-bg-strong,var(--z-surface-elevated))] dark:bg-[var(--glass-bg-hover,var(--z-surface-hover))] text-[var(--z-text-primary)] border border-[var(--glass-border,var(--z-border-strong))] dark:border-[var(--glass-highlight,var(--z-border-strong))] font-semibold shadow-[inset_0_1px_0_var(--z-glass-specular-soft),0_1px_3px_rgba(32,35,43,0.08)] dark:shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]'
-                          : 'border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] dark:hover:bg-[var(--glass-bg,var(--z-surface-hover))]'
-                      }`}
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      <span className="hidden min-[390px]:inline">Chat</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={workspaceMode === 'images'}
-                      aria-label="Images"
-                      onClick={() => setWorkspaceMode('images')}
-                      className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
-                        workspaceMode === 'images'
-                          ? 'bg-[var(--glass-bg-strong,var(--z-surface-elevated))] dark:bg-[var(--glass-bg-hover,var(--z-surface-hover))] text-[var(--z-text-primary)] border border-[var(--glass-border,var(--z-border-strong))] dark:border-[var(--glass-highlight,var(--z-border-strong))] font-semibold shadow-[inset_0_1px_0_var(--z-glass-specular-soft),0_1px_3px_rgba(32,35,43,0.08)] dark:shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]'
-                          : 'border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] dark:hover:bg-[var(--glass-bg,var(--z-surface-hover))]'
-                      }`}
-                    >
-                      <ImageIcon className="w-3.5 h-3.5" />
-                      <span className="hidden min-[390px]:inline">Images</span>
-                    </button>
-                  </div>
+                    {workspaceMode === 'images' ? (
+                      <>
+                        <MessageSquare className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                        <span className="hidden sm:inline">Chat</span>
+                      </>
+                    ) : (
+                      <>
+                        <ImageIcon className="w-3.5 h-3.5 text-[var(--z-accent)]" />
+                        <span className="hidden sm:inline">Images</span>
+                      </>
+                    )}
+                  </button>
                 )}
+
                 {!desktopSidebarOpen && (
                   <button
                     type="button"
@@ -2993,12 +2981,13 @@ export function App() {
                     }}
                     aria-label="Start new chat"
                     title="New Chat"
-                    className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg-strong,var(--z-surface))] dark:bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--accent-silver,var(--z-border-strong))] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-accent-soft)] hover:bg-[var(--glass-bg-hover)] hover:border-[var(--z-border-strong)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
                     <SquarePen className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                     <span>New Chat</span>
                   </button>
                 )}
+
                 <button
                   type="button"
                   onClick={() => {
@@ -3007,19 +2996,22 @@ export function App() {
                   }}
                   aria-label="New chat"
                   title="New Chat"
-                  className="lg:hidden inline-flex items-center justify-center p-2 rounded-xl border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg-strong,var(--z-surface))] dark:bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--accent-silver,var(--z-border-strong))] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-xl border border-[var(--z-border)] bg-[var(--glass-bg)] hover:bg-[var(--glass-bg-hover)] text-[var(--z-text-primary)] transition-all motion-reduce:transition-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <SquarePen className="w-4 h-4 text-[var(--z-accent)]" />
                 </button>
+
                 <button
                   type="button"
                   onClick={() => setSettingsOpen(true)}
                   aria-label="Model and system settings"
                   title="Model and system settings"
-                  className="inline-flex items-center gap-2 px-2.5 sm:px-3 py-1.5 rounded-full border border-[var(--z-border-strong)] dark:border-[var(--glass-border,var(--z-border))] bg-[var(--glass-bg-strong,var(--z-surface))] dark:bg-[var(--glass-bg,var(--z-surface))] hover:border-[var(--accent-silver,var(--z-border-strong))] dark:hover:border-[var(--glass-highlight,var(--z-border-strong))] hover:bg-[var(--glass-bg-hover,var(--z-surface-hover))] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="inline-flex items-center gap-1.5 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 px-2 sm:px-2.5 py-1.5 rounded-xl border border-[var(--z-border)] bg-[var(--glass-bg)] hover:border-[var(--z-border-strong)] hover:bg-[var(--glass-bg-hover)] text-xs font-medium text-[var(--z-text-primary)] transition-all motion-reduce:transition-none touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--z-accent)] shrink-0" />
-                  <span className="hidden sm:inline max-w-[140px] truncate">{activeModelLabel}</span>
+                  <span className="hidden sm:inline max-w-[140px] truncate font-mono text-[11px] text-[var(--z-text-secondary)]">
+                    {activeModelLabel}
+                  </span>
                 </button>
               </div>
             </div>
@@ -3030,7 +3022,7 @@ export function App() {
               role="alert"
               className="pointer-events-auto z-glass-header px-4 py-2 border-b border-[var(--z-border-strong)] text-xs text-[var(--z-text-primary)] flex items-center justify-center gap-2"
             >
-              <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-highlight)]" />
+              <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-accent)]" />
               <span className="truncate">{bannerError}</span>
               <button
                 type="button"

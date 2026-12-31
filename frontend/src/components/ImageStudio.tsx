@@ -444,10 +444,10 @@ export function ImageStudio({
 
   const currentSourcePreview = uploadPreviewUrl || referenceImage?.signed_url || null;
 
-  const glassPanelClass = 'z-glass-panel rounded-2xl bg-[var(--glass-bg)]';
+  const glassPanelClass = 'z-glass-panel rounded-[22px] bg-[var(--glass-bg)]';
 
   const glassElevatedClass =
-    'z-glass-elevated rounded-2xl bg-[var(--glass-bg-strong,var(--z-modal-bg))]';
+    'z-glass-elevated rounded-[22px] bg-[var(--glass-bg-strong)]';
 
   const previewFrameClass =
     'rounded-xl overflow-hidden border border-[var(--z-border)] bg-[var(--z-code-bg)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]';
@@ -456,12 +456,15 @@ export function ImageStudio({
     <div className="flex-1 overflow-y-auto px-4 sm:px-6 pt-[calc(4.5rem+env(safe-area-inset-top,0px))] pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))]">
       <div className="max-w-4xl mx-auto space-y-6 z-fade-up motion-reduce:animate-none">
         {/* Studio Header & Mode Tabs */}
-        <div className={`${glassPanelClass} p-4 sm:p-5 space-y-4`}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
+        <div className={`${glassPanelClass} p-5 sm:p-6 space-y-5`}>
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
               <BrandMark size="sm" glow />
               <div className="min-w-0">
-                <h2 className="text-base font-semibold tracking-tight text-[var(--z-text-primary)] truncate">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-[var(--z-text-muted)]">
+                  Creative Studio
+                </p>
+                <h2 className="font-editorial text-[26px] font-medium leading-tight tracking-[-0.015em] text-[var(--z-text-primary)] truncate">
                   Z Image Studio
                 </h2>
                 <p className="text-xs text-[var(--z-text-secondary)]">
@@ -545,6 +548,8 @@ export function ImageStudio({
                 <div className="flex items-center gap-2 shrink-0">
                   <input
                     ref={fileInputRef}
+                    id="image-studio-file-input"
+                    name="image_file"
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
                     onChange={handleSelectFile}
@@ -603,6 +608,8 @@ export function ImageStudio({
           {/* Prompt + Aspect Ratio + Model + Submit */}
           <div className="space-y-3">
             <textarea
+              id="image-studio-prompt"
+              name="prompt"
               rows={3}
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
@@ -614,7 +621,7 @@ export function ImageStudio({
                   : 'Describe what to edit (e.g., "Replace the background with a misty mountain horizon and dramatic soft shadows")...'
               }
               aria-label="Image prompt"
-              className="w-full resize-none rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] dark:bg-[var(--glass-bg)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] hover:border-[var(--z-border-strong)] focus:outline-none focus:border-[var(--z-border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+              className="w-full resize-none rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] px-3.5 py-2.5 text-sm leading-relaxed text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] hover:border-[var(--z-border-strong)] focus:outline-none focus:bg-[var(--glass-bg-strong)] focus:border-[var(--z-accent)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]/35 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             />
 
             <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
@@ -644,6 +651,7 @@ export function ImageStudio({
                 </label>
                 <select
                   id="image-model-select"
+                  name="image_model"
                   value={selectedModel}
                   disabled={busy}
                   onChange={(e) => setSelectedModel(e.target.value)}
@@ -921,7 +929,7 @@ export function ImageStudio({
                         className="w-full h-full object-cover group-hover:scale-[1.02] motion-reduce:group-hover:scale-100 transition-transform duration-200"
                       />
                     )}
-                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-[#080808]/85 text-[#F5F5F5] border border-[#C8C8C8]/25">
+                    <span className="absolute top-2 left-2 px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wide bg-[var(--glass-bg-strong)] text-[var(--z-text-primary)] border border-[var(--z-border-strong)] backdrop-blur-md shadow-xs">
                       {item.image_type}
                     </span>
                   </button>

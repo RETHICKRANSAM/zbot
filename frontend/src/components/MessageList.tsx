@@ -18,7 +18,6 @@ import {
   Loader2,
   Pause,
   Pencil,
-  PenLine,
   Play,
   RefreshCw,
   RotateCcw,
@@ -68,30 +67,85 @@ export interface MessageListProps {
 
 const STARTER_PROMPTS = [
   {
-    icon: BookOpen,
-    title: 'Explain a concept',
-    description: 'Break down complex ideas with clarity',
+    icon: Compass,
+    title: 'Explore a topic',
+    description: 'Unpack complex ideas with quiet clarity',
     prompt: 'Explain quantum computing fundamentals in clear, everyday terms.',
   },
   {
-    icon: PenLine,
-    title: 'Write something',
-    description: 'Draft crisp copy, docs, or emails',
-    prompt: 'Write a concise, thoughtful launch announcement for a minimal productivity app.',
-  },
-  {
     icon: Code2,
-    title: 'Help me code',
-    description: 'Debug, refactor, or architect cleanly',
+    title: 'Build something',
+    description: 'Design, write, or refine production code',
     prompt: 'Write a clean Python function to merge two sorted lists and explain its time complexity.',
   },
   {
-    icon: Compass,
-    title: 'Explore an idea',
-    description: 'Brainstorm structured possibilities together',
+    icon: BookOpen,
+    title: 'Learn with Z',
+    description: 'Study concepts step by step at your pace',
+    prompt: 'Guide me through the core ideas of distributed consensus like a patient mentor.',
+  },
+  {
+    icon: Globe,
+    title: 'Search the web',
+    description: 'Find current facts with grounded sources',
     prompt: 'What are the most promising real-time AI and developer workflow developments right now?',
   },
 ];
+
+function getEditorialGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning.';
+  if (hour < 18) return 'Good afternoon.';
+  return 'Good evening.';
+}
+
+function getSourceDomain(src: WebSearchSource): string {
+  const raw = src.domain?.trim();
+  if (raw) {
+    return raw.replace(/^www\./i, '');
+  }
+  try {
+    return new URL(src.uri).hostname.replace(/^www\./i, '');
+  } catch {
+    return '';
+  }
+}
+
+function SourceFavicon({ src }: { src: WebSearchSource }) {
+  const domain = getSourceDomain(src);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [domain]);
+
+  const initial = (domain.charAt(0) || src.title.charAt(0) || 'W').toUpperCase();
+
+  if (!domain || failed) {
+    return (
+      <span
+        aria-hidden="true"
+        className="w-4 h-4 rounded-[4px] bg-[var(--z-accent-soft)] border border-[var(--z-border)] text-[9px] font-semibold leading-none text-[var(--z-text-primary)] inline-flex items-center justify-center shrink-0 select-none"
+      >
+        {initial}
+      </span>
+    );
+  }
+
+  return (
+    <img
+      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`}
+      alt=""
+      aria-hidden="true"
+      width={16}
+      height={16}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="w-4 h-4 rounded-[4px] shrink-0 object-contain bg-[var(--z-code-header)]"
+    />
+  );
+}
 
 function formatMessageTime(iso: string | undefined): string {
   if (!iso) return '';
@@ -196,12 +250,12 @@ function SearchGroundingFooter({
     return (
       <div
         role="status"
-        className="mt-4 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg))] px-4 py-3 text-xs text-[var(--text-primary)] flex items-start gap-2.5"
+        className="mt-4 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg))] px-4 py-3 text-xs text-[var(--z-text-primary)] flex items-start gap-2.5"
       >
         <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-[var(--z-highlight)]" />
         <div className="space-y-0.5 min-w-0">
-          <p className="font-semibold text-[var(--text-primary)]">{headline}</p>
-          <p className="text-[var(--text-secondary)] leading-relaxed break-words">{detail}</p>
+          <p className="font-semibold text-[var(--z-text-primary)]">{headline}</p>
+          <p className="text-[var(--z-text-secondary)] leading-relaxed break-words">{detail}</p>
         </div>
       </div>
     );
@@ -213,10 +267,10 @@ function SearchGroundingFooter({
   const queryLabel = webSearch.queries && webSearch.queries.length > 0 ? webSearch.queries.join(' · ') : '';
 
   return (
-    <div className="mt-4 rounded-2xl border border-[var(--z-border)] bg-[var(--glass-bg)] overflow-hidden">
-      <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div className="mt-5 rounded-2xl border border-[var(--z-border)] bg-[var(--glass-bg)] overflow-hidden">
+      <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--z-code-header)] text-[var(--text-primary)] border border-[var(--z-border)] font-medium">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--z-accent-soft)] text-[var(--z-text-primary)] border border-[var(--z-border)] font-medium">
             <Globe className="w-3 h-3 text-[var(--z-accent)]" />
             <span>Web search completed.</span>
           </span>
@@ -235,7 +289,7 @@ function SearchGroundingFooter({
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
             aria-expanded={expanded}
-            className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             <span>Sources ({sources.length})</span>
             {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -244,7 +298,7 @@ function SearchGroundingFooter({
       </div>
 
       {sources.length > 0 && expanded && (
-        <div className="px-4 pb-3.5 pt-3 border-t border-[var(--z-border)] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="px-3.5 pb-3.5 pt-3 border-t border-[var(--z-border)] grid grid-cols-1 sm:grid-cols-2 gap-2">
           {sources.map((src, idx) => {
             const formattedDate = formatPublishedDate(src.published_date);
             const metaLine = [src.domain, formattedDate].filter(Boolean).join(' · ');
@@ -259,14 +313,17 @@ function SearchGroundingFooter({
                 <div className="min-w-0 flex items-center gap-2.5">
                   <span
                     aria-hidden="true"
-                    className="w-6 h-6 rounded-lg bg-[var(--z-code-header)] border border-[var(--z-border)] text-[10px] font-semibold text-[var(--z-accent)] flex items-center justify-center shrink-0 tabular-nums"
+                    className="w-5 h-5 rounded-md bg-[var(--z-accent-soft)] border border-[var(--z-border)] text-[10px] font-semibold text-[var(--z-text-primary)] flex items-center justify-center shrink-0 tabular-nums"
                   >
                     {idx + 1}
                   </span>
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium text-[var(--text-primary)] truncate">
-                      {src.title}
-                    </p>
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <SourceFavicon src={src} />
+                      <p className="text-xs font-medium text-[var(--z-text-primary)] truncate">
+                        {src.title}
+                      </p>
+                    </div>
                     {metaLine && (
                       <p className="text-[11px] text-[var(--z-text-muted)] truncate">
                         {metaLine}
@@ -291,9 +348,9 @@ function DocumentCitationsFooter({ citations }: { citations: DocumentCitation[] 
 
   return (
     <div className="mt-4 rounded-2xl border border-[var(--z-border)] bg-[var(--glass-bg)] overflow-hidden">
-      <div className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--z-code-header)] text-[var(--text-primary)] border border-[var(--z-border)] font-medium">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[var(--z-accent-soft)] text-[var(--z-text-primary)] border border-[var(--z-border)] font-medium">
             <FileText className="w-3 h-3 text-[var(--z-accent)]" />
             <span>From your documents</span>
           </span>
@@ -303,7 +360,7 @@ function DocumentCitationsFooter({ citations }: { citations: DocumentCitation[] 
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
           aria-expanded={expanded}
-          className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 rounded-full text-[11px] font-medium text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
         >
           <span>Citations ({citations.length})</span>
           {expanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -311,7 +368,7 @@ function DocumentCitationsFooter({ citations }: { citations: DocumentCitation[] 
       </div>
 
       {expanded && (
-        <div className="px-4 pb-3.5 pt-3 border-t border-[var(--z-border)] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div className="px-3.5 pb-3.5 pt-3 border-t border-[var(--z-border)] grid grid-cols-1 sm:grid-cols-2 gap-2">
           {citations.map((cite, idx) => {
             const label = cite.label || `${cite.document_name || 'Document'}, p. ${cite.page}`;
             const pageLabel =
@@ -330,12 +387,12 @@ function DocumentCitationsFooter({ citations }: { citations: DocumentCitation[] 
                 <div className="min-w-0 flex items-center gap-2.5">
                   <span
                     aria-hidden="true"
-                    className="w-6 h-6 rounded-lg bg-[var(--z-code-header)] border border-[var(--z-border)] flex items-center justify-center shrink-0 text-[var(--z-accent)]"
+                    className="w-6 h-6 rounded-lg bg-[var(--z-accent-soft)] border border-[var(--z-border)] flex items-center justify-center shrink-0 text-[var(--z-accent)]"
                   >
                     <FileText className="w-3 h-3" />
                   </span>
                   <div className="min-w-0">
-                    <p className="text-xs font-medium text-[var(--text-primary)] truncate" title={label}>
+                    <p className="text-xs font-medium text-[var(--z-text-primary)] truncate" title={label}>
                       {label}
                     </p>
                     {meta && (
@@ -395,8 +452,8 @@ function GeneratedImageCard({
         />
       </div>
       <div className="px-4 py-3 border-t border-[var(--z-border)] flex flex-wrap items-center justify-between gap-2.5 text-xs">
-        <div className="min-w-0 flex items-center gap-2 text-[var(--text-secondary)]">
-          <span className="px-2 py-0.5 rounded-md bg-[var(--z-code-header)] border border-[var(--z-border)] text-[11px] font-medium text-[var(--text-primary)] shrink-0">
+        <div className="min-w-0 flex items-center gap-2 text-[var(--z-text-secondary)]">
+          <span className="px-2 py-0.5 rounded-md bg-[var(--z-code-header)] border border-[var(--z-border)] text-[11px] font-medium text-[var(--z-text-primary)] shrink-0">
             {image.aspect_ratio}
           </span>
           <span className="truncate" title={image.prompt}>
@@ -409,7 +466,7 @@ function GeneratedImageCard({
             disabled={downloading}
             onClick={() => void handleDownload()}
             aria-label="Download generated image"
-            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full border border-[var(--z-border-strong)] bg-[var(--z-code-bg)] hover:border-[var(--z-accent)] hover:bg-[var(--glass-bg-hover)] text-[var(--text-primary)] font-medium transition-all duration-150 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="inline-flex items-center gap-1.5 min-h-[34px] px-3 py-1.5 rounded-full border border-[var(--z-border-strong)] bg-[var(--z-code-bg)] hover:border-[var(--z-accent)] hover:bg-[var(--glass-bg-hover)] text-[var(--z-text-primary)] font-medium transition-all duration-150 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             {downloading ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
@@ -499,16 +556,24 @@ function AssistantActions({
   const showVoiceControls = Boolean(voiceEnabled && message.content.trim());
   const isVoiceTarget = voicePlayback?.messageId === message.id;
   const voiceStatus = isVoiceTarget ? voicePlayback?.status ?? 'idle' : 'idle';
+  const keepActionsVisible = isVoiceTarget && voiceStatus !== 'idle';
 
   return (
-    <div className="mt-2.5 pt-0.5 sm:opacity-75 sm:group-hover/assistant:opacity-100 sm:focus-within:opacity-100 transition-opacity duration-150">
+    <div
+      className={`mt-2.5 pt-0.5 transition-opacity duration-150 ${
+        keepActionsVisible
+          ? 'opacity-100'
+          : 'opacity-90 sm:opacity-0 sm:group-hover/assistant:opacity-100 sm:focus-within:opacity-100'
+      }`}
+    >
       <div className="flex flex-wrap items-center gap-1 text-xs text-[var(--z-text-muted)]">
         {message.content && (
           <button
             type="button"
             onClick={handleCopy}
+            title="Copy response"
             aria-label="Copy response"
-            className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             {copied ? (
               <>
@@ -528,15 +593,16 @@ function AssistantActions({
           <>
             {voiceStatus === 'loading' ? (
               <div className="inline-flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-[var(--z-border)] bg-[var(--glass-bg)] text-[var(--text-primary)] font-medium">
+                <span className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-[var(--z-border)] bg-[var(--glass-bg)] text-[var(--z-text-primary)] font-medium">
                   <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
                   <span>Loading audio...</span>
                 </span>
                 <button
                   type="button"
                   onClick={() => onStopVoice?.()}
+                  title="Cancel voice playback"
                   aria-label="Cancel voice playback"
-                  className="inline-flex items-center gap-1 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="inline-flex items-center gap-1 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>Cancel</span>
@@ -546,7 +612,7 @@ function AssistantActions({
               <div className="inline-flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
-                  className="inline-flex items-center gap-[2px] px-2.5 py-1 rounded-full bg-[var(--z-code-header)] border border-[var(--z-border)] h-8 sm:h-7"
+                  className="inline-flex items-center gap-[2px] px-2.5 py-1 rounded-full bg-[var(--z-accent-soft)] border border-[var(--z-border)] h-8 sm:h-7"
                 >
                   <span className="w-[2px] h-1.5 rounded-full bg-[var(--z-accent)] animate-pulse motion-reduce:animate-none" />
                   <span className="w-[2px] h-3 rounded-full bg-[var(--z-highlight)] animate-pulse motion-reduce:animate-none [animation-delay:120ms]" />
@@ -556,8 +622,9 @@ function AssistantActions({
                 <button
                   type="button"
                   onClick={() => onPauseVoice?.()}
+                  title="Pause voice playback"
                   aria-label="Pause voice playback"
-                  className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg-hover))] text-[var(--text-primary)] hover:bg-[var(--glass-bg)] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg-hover))] text-[var(--z-text-primary)] hover:bg-[var(--glass-bg)] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <Pause className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                   <span>Pause</span>
@@ -565,8 +632,9 @@ function AssistantActions({
                 <button
                   type="button"
                   onClick={() => onStopVoice?.()}
+                  title="Stop voice playback"
                   aria-label="Stop voice playback"
-                  className="inline-flex items-center gap-1 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="inline-flex items-center gap-1 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <Square className="w-3 h-3 fill-current" />
                   <span>Stop</span>
@@ -577,8 +645,9 @@ function AssistantActions({
                 <button
                   type="button"
                   onClick={() => onResumeVoice?.()}
+                  title="Resume voice playback"
                   aria-label="Resume voice playback"
-                  className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg-hover))] text-[var(--text-primary)] hover:bg-[var(--glass-bg)] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg-hover))] text-[var(--z-text-primary)] hover:bg-[var(--glass-bg)] font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <Play className="w-3.5 h-3.5 text-[var(--z-accent)]" />
                   <span>Resume</span>
@@ -586,8 +655,9 @@ function AssistantActions({
                 <button
                   type="button"
                   onClick={() => onStopVoice?.()}
+                  title="Stop voice playback"
                   aria-label="Stop voice playback"
-                  className="inline-flex items-center gap-1 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="inline-flex items-center gap-1 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <Square className="w-3 h-3 fill-current" />
                   <span>Stop</span>
@@ -597,8 +667,9 @@ function AssistantActions({
               <button
                 type="button"
                 onClick={() => onPlayVoice?.(message)}
+                title="Listen"
                 aria-label="Play voice response"
-                className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
               >
                 <Volume2 className="w-3.5 h-3.5" />
                 <span>Listen</span>
@@ -611,8 +682,9 @@ function AssistantActions({
           type="button"
           disabled={isStreaming}
           onClick={() => onRegenerate(message.id)}
+          title="Regenerate response"
           aria-label="Regenerate response"
-          className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+          className="inline-flex items-center gap-1.5 min-h-[34px] sm:min-h-[30px] px-2.5 py-1 rounded-full border border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] disabled:opacity-40 transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>Regenerate</span>
@@ -630,7 +702,7 @@ function AssistantActions({
               className={`inline-flex items-center justify-center min-h-[34px] min-w-[34px] sm:min-h-[30px] sm:min-w-[30px] p-1.5 rounded-full border transition-all duration-150 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
                 feedbackRating === 1
                   ? 'border-[var(--z-accent)] bg-[var(--z-accent)] text-[var(--z-accent-contrast)]'
-                  : 'border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)]'
+                  : 'border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)]'
               }`}
             >
               <ThumbsUp className="w-3.5 h-3.5" />
@@ -645,7 +717,7 @@ function AssistantActions({
               className={`inline-flex items-center justify-center min-h-[34px] min-w-[34px] sm:min-h-[30px] sm:min-w-[30px] p-1.5 rounded-full border transition-all duration-150 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
                 feedbackRating === -1
                   ? 'border-[var(--z-accent)] bg-[var(--z-accent)] text-[var(--z-accent-contrast)]'
-                  : 'border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)]'
+                  : 'border-transparent hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)]'
               }`}
             >
               <ThumbsDown className="w-3.5 h-3.5" />
@@ -660,7 +732,7 @@ function AssistantActions({
             </time>
           )}
           {message.model && (
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-mono text-[var(--text-secondary)] bg-[var(--z-code-header)] border border-[var(--z-border)]">
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-mono text-[var(--z-text-secondary)] bg-[var(--z-code-header)] border border-[var(--z-border)]">
               {message.model}
             </span>
           )}
@@ -670,7 +742,7 @@ function AssistantActions({
       {showVoiceControls && isVoiceTarget && voiceStatus === 'error' && voicePlayback?.error && (
         <div
           role="alert"
-          className="mt-2.5 rounded-xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg-hover))] px-3 py-2.5 text-xs text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2"
+          className="mt-2.5 rounded-xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg-hover))] px-3 py-2.5 text-xs text-[var(--z-text-primary)] flex flex-wrap items-center justify-between gap-2"
         >
           <span className="flex items-center gap-2 min-w-0 flex-1">
             <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[var(--z-highlight)]" />
@@ -683,7 +755,7 @@ function AssistantActions({
                 <button
                   type="button"
                   onClick={() => onFallbackBrowserVoice(message)}
-                  className="inline-flex items-center gap-1 min-h-[26px] px-2.5 py-0.5 rounded-full bg-[var(--z-code-bg)] border border-[var(--z-border)] hover:border-[var(--z-border-strong)] hover:bg-[var(--glass-bg-hover)] text-[var(--text-primary)] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                  className="inline-flex items-center gap-1 min-h-[26px] px-2.5 py-0.5 rounded-full bg-[var(--z-code-bg)] border border-[var(--z-border)] hover:border-[var(--z-border-strong)] hover:bg-[var(--glass-bg-hover)] text-[var(--z-text-primary)] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                 >
                   <Volume2 className="w-3 h-3 text-[var(--z-accent)]" />
                   <span>Use browser voice</span>
@@ -693,7 +765,7 @@ function AssistantActions({
               type="button"
               onClick={() => onStopVoice?.()}
               aria-label="Dismiss voice playback error"
-              className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+              className="p-1 rounded-lg text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -829,16 +901,17 @@ function UserMessageRow({
 
   return (
     <div className="group/user flex flex-col items-end gap-1.5 z-fade-up">
-      <div className="max-w-[85%] sm:max-w-[72%] rounded-[22px] rounded-br-[6px] px-4 sm:px-5 py-2.5 sm:py-3 bg-[var(--z-user-bg)] text-[var(--z-user-text)] border border-[var(--glass-border,var(--z-border))] backdrop-blur-[14px] [background-image:linear-gradient(180deg,var(--z-glass-sheen-top)_0%,var(--z-glass-sheen-mid)_48%,transparent_100%)] text-[15px] leading-relaxed whitespace-pre-wrap break-words shadow-[0_0_0_1px_var(--z-border),inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow-card)]">
+      <div className="max-w-[85%] sm:max-w-[74%] rounded-[20px] rounded-br-[6px] px-4 sm:px-5 py-3 bg-[var(--z-user-bg)] text-[var(--z-user-text)] border border-[var(--z-border)] backdrop-blur-[12px] text-[15px] leading-[1.65] whitespace-pre-wrap break-words shadow-[inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow-card)]">
         {msg.content}
       </div>
-      <div className="flex items-center justify-end gap-1 px-0.5 text-[11px] text-[var(--z-text-muted)] opacity-85 sm:opacity-0 sm:group-hover/user:opacity-100 sm:focus-within:opacity-100 transition-opacity duration-150">
+      <div className="flex items-center justify-end gap-1 px-0.5 text-[11px] text-[var(--z-text-muted)] opacity-90 sm:opacity-0 sm:group-hover/user:opacity-100 sm:focus-within:opacity-100 transition-opacity duration-150">
         {msg.content && (
           <button
             type="button"
             onClick={handleCopyPrompt}
+            title="Copy prompt"
             aria-label="Copy prompt"
-            className="inline-flex items-center gap-1 min-h-[28px] px-2 py-1 rounded-full hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="inline-flex items-center gap-1 min-h-[28px] px-2 py-1 rounded-full hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             {copied ? (
               <>
@@ -858,8 +931,9 @@ function UserMessageRow({
             type="button"
             disabled={isStreaming}
             onClick={handleStartEdit}
+            title="Edit prompt"
             aria-label="Edit prompt"
-            className="inline-flex items-center gap-1 min-h-[28px] px-2 py-1 rounded-full hover:bg-[var(--z-surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="inline-flex items-center gap-1 min-h-[28px] px-2 py-1 rounded-full hover:bg-[var(--z-surface-hover)] hover:text-[var(--z-text-primary)] disabled:opacity-40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
             <Pencil className="w-3 h-3" />
             <span>Edit</span>
@@ -950,11 +1024,11 @@ const MessageRow = memo(
           {isSearchingWeb && (
             <div
               role="status"
-              className="mb-3 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--glass-bg-strong,var(--glass-bg))] border border-[var(--z-border)] text-xs font-medium text-[var(--text-primary)]"
+              className="mb-3 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--glass-bg-strong,var(--glass-bg))] border border-[var(--z-border)] text-xs font-medium text-[var(--z-text-primary)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft)]"
             >
               <span
                 aria-hidden="true"
-                className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] animate-pulse motion-reduce:animate-none"
+                className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] animate-pulse motion-reduce:animate-none"
               />
               <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
               <span>Searching the web...</span>
@@ -964,14 +1038,14 @@ const MessageRow = memo(
           {isGeneratingImage && (
             <div
               role="status"
-              className="mb-3.5 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg))] px-4 py-3.5 flex items-center gap-3 text-xs font-medium text-[var(--text-primary)]"
+              className="mb-3.5 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg))] px-4 py-3.5 flex items-center gap-3 text-xs font-medium text-[var(--z-text-primary)]"
             >
               <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--z-accent)] shrink-0" />
               <div className="min-w-0 space-y-0.5">
                 <p className="font-semibold flex items-center gap-1.5">
                   <span
                     aria-hidden="true"
-                    className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] animate-pulse motion-reduce:animate-none"
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] animate-pulse motion-reduce:animate-none"
                   />
                   <span>Generating image with Gemini...</span>
                 </p>
@@ -983,13 +1057,13 @@ const MessageRow = memo(
           )}
 
           {showDefaultStreamingIndicator && (
-            <div role="status" className="py-1.5 flex items-center gap-3 text-sm text-[var(--z-text-muted)]">
-              <span className="inline-flex gap-1.5 items-center">
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] animate-bounce motion-reduce:animate-none" />
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-highlight)] opacity-80 animate-bounce motion-reduce:animate-none [animation-delay:0.15s]" />
-                <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] opacity-55 animate-bounce motion-reduce:animate-none [animation-delay:0.3s]" />
+            <div role="status" className="py-2 flex items-center gap-3 text-sm text-[var(--z-text-muted)]">
+              <span className="inline-flex gap-1.5 items-center" aria-hidden="true">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] animate-pulse motion-reduce:animate-none" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] opacity-75 animate-pulse motion-reduce:animate-none [animation-delay:180ms]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--z-accent)] opacity-50 animate-pulse motion-reduce:animate-none [animation-delay:360ms]" />
               </span>
-              <span className="text-xs text-[var(--text-secondary)]">
+              <span className="text-xs text-[var(--z-text-secondary)]">
                 {retryNotice || 'Generating response...'}
               </span>
             </div>
@@ -998,7 +1072,7 @@ const MessageRow = memo(
           {showInlineRetryNotice && retryNotice && (
             <div
               role="status"
-              className="mb-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--glass-bg-strong,var(--glass-bg))] border border-[var(--z-border)] text-xs text-[var(--text-secondary)]"
+              className="mb-3 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--glass-bg-strong,var(--glass-bg))] border border-[var(--z-border)] text-xs text-[var(--z-text-secondary)]"
             >
               <Loader2 className="w-3.5 h-3.5 animate-spin motion-reduce:animate-none text-[var(--z-accent)] shrink-0" />
               <span>{retryNotice}</span>
@@ -1015,7 +1089,7 @@ const MessageRow = memo(
           )}
 
           {Boolean(msg.content) && (
-            <div className="text-[var(--text-primary)]">
+            <div className="text-[var(--z-text-primary)]">
               <MarkdownRenderer
                 content={msg.content}
                 isStreaming={msg.status === 'streaming'}
@@ -1038,7 +1112,7 @@ const MessageRow = memo(
           {msg.status === 'error' && (
             <div
               role="alert"
-              className="mt-3 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg-hover))] px-4 py-3 text-xs text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2.5"
+              className="mt-3 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--glass-bg-strong,var(--glass-bg-hover))] px-4 py-3 text-xs text-[var(--z-text-primary)] flex flex-wrap items-center justify-between gap-2.5"
             >
               <span className="flex items-center gap-2 min-w-0">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0 text-[var(--z-highlight)]" />
@@ -1051,7 +1125,7 @@ const MessageRow = memo(
                 type="button"
                 disabled={isStreaming}
                 onClick={() => onRegenerate(msg.id)}
-                className="inline-flex items-center gap-1.5 min-h-[32px] px-3 py-1.5 rounded-full bg-[var(--z-code-bg)] border border-[var(--z-border-strong)] hover:border-[var(--z-accent)] hover:bg-[var(--glass-bg-hover)] text-[var(--text-primary)] font-medium shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 min-h-[32px] px-3 py-1.5 rounded-full bg-[var(--z-code-bg)] border border-[var(--z-border-strong)] hover:border-[var(--z-accent)] hover:bg-[var(--glass-bg-hover)] text-[var(--z-text-primary)] font-medium shrink-0 transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-40"
               >
                 <RotateCcw className="w-3 h-3 text-[var(--z-accent)]" />
                 <span>Retry</span>
@@ -1375,7 +1449,7 @@ export function MessageList({
           role="status"
           aria-busy="true"
           aria-label="Loading conversation"
-          className="max-w-3xl mx-auto space-y-7"
+          className="max-w-[820px] mx-auto space-y-7"
         >
           <div className="flex justify-end">
             <div className="h-11 w-48 sm:w-64 rounded-2xl rounded-br-sm border border-[var(--z-border)] bg-[var(--z-skeleton-strong,var(--z-surface))] animate-pulse motion-reduce:animate-none" />
@@ -1413,10 +1487,10 @@ export function MessageList({
           role="alert"
           className="my-auto mx-auto z-glass-panel max-w-md w-full rounded-2xl p-6 text-center space-y-4 border-[var(--z-border-strong)]"
         >
-          <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--z-code-header)] border border-[var(--z-border-strong)] flex items-center justify-center">
+          <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--z-accent-soft)] border border-[var(--z-border-strong)] flex items-center justify-center">
             <AlertCircle className="w-5 h-5 text-[var(--z-highlight)]" />
           </div>
-          <p className="text-sm text-[var(--text-primary)] leading-relaxed break-words">{error}</p>
+          <p className="text-sm text-[var(--z-text-primary)] leading-relaxed break-words">{error}</p>
           <button
             type="button"
             onClick={onRetryLoad}
@@ -1431,35 +1505,36 @@ export function MessageList({
   }
 
   if (messages.length === 0) {
+    const greeting = getEditorialGreeting();
     return (
       <div
         className="flex-1 overflow-y-auto px-4 sm:px-6 pt-[calc(3.5rem+env(safe-area-inset-top,0px)+1rem)]"
         style={{ paddingBottom: 'calc(var(--z-composer-height, 10.5rem) + 1.5rem)' }}
       >
-        <div className="min-h-full flex flex-col py-8">
-          <div className="relative my-auto max-w-2xl w-full mx-auto text-center space-y-8 sm:space-y-9 z-fade-up">
+        <div className="min-h-full flex flex-col py-8 sm:py-12">
+          <div className="relative my-auto max-w-[820px] w-full mx-auto text-center space-y-10 sm:space-y-12 z-fade-up">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 -translate-y-1/4 w-[320px] sm:w-[480px] h-[220px] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.56)_0%,rgba(160,170,188,0.18)_48%,transparent_74%)] dark:bg-[radial-gradient(ellipse_at_center,rgba(255,255,255,0.1)_0%,rgba(200,200,200,0.035)_45%,transparent_72%)] blur-2xl"
+              className="pointer-events-none absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/4 w-[320px] sm:w-[540px] h-[240px] rounded-full bg-[var(--z-accent-soft)] opacity-50 blur-3xl"
             />
-            <div className="relative space-y-4">
-              <div className="relative inline-flex flex-col items-center gap-4">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-28 h-28 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.68)_0%,rgba(160,170,188,0.20)_52%,transparent_74%)] dark:bg-[radial-gradient(circle,rgba(255,255,255,0.16)_0%,rgba(200,200,200,0.05)_45%,transparent_72%)] blur-xl"
-                />
-                <BrandMark size="xl" glow />
+            <div className="relative space-y-5">
+              <div className="inline-flex flex-col items-center gap-5">
+                <BrandMark size="lg" glow />
+                <p className="text-[11px] font-medium uppercase tracking-[0.26em] text-[var(--z-text-muted)]">
+                  Intelligence, Refined.
+                </p>
               </div>
 
-              <h2 className="text-3xl sm:text-[38px] font-semibold tracking-tight leading-[1.15] text-[var(--text-primary)]">
-                What can I help with?
-              </h2>
-              <p className="text-sm sm:text-[15px] text-[var(--text-secondary)] max-w-md mx-auto leading-relaxed">
-                Think, explore, create and discover with Z.
+              <h1 className="font-editorial text-[40px] sm:text-[56px] font-medium tracking-[-0.025em] leading-[1.06] text-[var(--z-text-primary)]">
+                <span className="block">{greeting}</span>
+                <span className="block text-[var(--z-text-secondary)]">What shall we explore?</span>
+              </h1>
+              <p className="text-sm sm:text-[15px] text-[var(--z-text-secondary)] max-w-md mx-auto leading-relaxed">
+                Think deeper. Create freely. Discover more.
               </p>
             </div>
 
-            <div className="relative grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-left">
+            <div className="relative grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-[680px] mx-auto text-left">
               {STARTER_PROMPTS.map((item) => {
                 const Icon = item.icon;
                 return (
@@ -1467,19 +1542,19 @@ export function MessageList({
                     key={item.title}
                     type="button"
                     onClick={() => onSelectPrompt(item.prompt)}
-                    className="group relative z-glass-card p-4 sm:p-5 rounded-2xl hover:-translate-y-0.5 transition-all duration-200 motion-reduce:transition-none motion-reduce:hover:translate-y-0 text-left space-y-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    className="group relative z-glass-card px-4 py-3.5 sm:px-5 sm:py-4 rounded-2xl hover:-translate-y-0.5 transition-all duration-200 motion-reduce:transition-none motion-reduce:hover:translate-y-0 text-left flex items-start gap-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
-                    <div className="flex items-center justify-between">
-                      <div className="w-9 h-9 rounded-xl bg-[rgba(255,255,255,0.52)] dark:bg-[var(--glass-bg-hover)] border border-[rgba(255,255,255,0.82)] dark:border-[var(--z-border)] shadow-[inset_0_1px_0_#FFFFFF,0_2px_6px_-2px_rgba(32,35,43,0.08)] dark:shadow-none group-hover:border-[var(--z-border-strong)] flex items-center justify-center text-[var(--z-accent)] transition-colors duration-150">
-                        <Icon className="w-4 h-4" />
-                      </div>
-                      <ArrowUpRight className="w-4 h-4 text-[var(--z-text-muted)] group-hover:text-[var(--text-primary)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-all duration-150 motion-reduce:transition-none" />
+                    <div className="w-8 h-8 rounded-xl bg-[var(--z-accent-soft)] border border-[var(--z-border)] group-hover:border-[var(--z-border-strong)] flex items-center justify-center text-[var(--z-accent)] shrink-0 mt-0.5 transition-colors duration-150">
+                      <Icon className="w-4 h-4" />
                     </div>
-                    <div className="space-y-1">
-                      <p className="text-sm font-semibold text-[var(--text-primary)]">
-                        {item.title}
-                      </p>
-                      <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[13.5px] font-semibold text-[var(--z-text-primary)] truncate">
+                          {item.title}
+                        </p>
+                        <ArrowUpRight className="w-3.5 h-3.5 text-[var(--z-text-muted)] group-hover:text-[var(--z-accent)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0 transition-all duration-150 motion-reduce:transition-none" />
+                      </div>
+                      <p className="text-xs text-[var(--z-text-secondary)] truncate">
                         {item.description}
                       </p>
                     </div>
@@ -1502,13 +1577,13 @@ export function MessageList({
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="flex-1 overflow-y-auto px-4 sm:px-6 pt-[calc(3.5rem+env(safe-area-inset-top,0px)+1rem)]"
+        className="flex-1 overflow-y-auto px-4 sm:px-6 pt-[calc(3.5rem+env(safe-area-inset-top,0px)+1.25rem)]"
       >
-        <div className="max-w-3xl mx-auto space-y-8">
+        <div className="max-w-[820px] mx-auto space-y-8 sm:space-y-9">
           {error && (
             <div
               role="alert"
-              className="sticky top-2 z-10 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--z-surface-elevated)] backdrop-blur-[20px] px-4 py-3 text-xs text-[var(--text-primary)] flex flex-wrap items-center justify-between gap-2.5 shadow-[var(--z-shadow-card)]"
+              className="sticky top-2 z-10 rounded-2xl border border-[var(--z-border-strong)] bg-[var(--z-surface-elevated)] backdrop-blur-[20px] px-4 py-3 text-xs text-[var(--z-text-primary)] flex flex-wrap items-center justify-between gap-2.5 shadow-[var(--z-shadow-card)]"
             >
               <span className="flex items-center gap-2 min-w-0">
                 <AlertCircle className="w-4 h-4 shrink-0 text-[var(--z-highlight)]" />
@@ -1560,15 +1635,15 @@ export function MessageList({
       {showScrollToBottom && (
         <div
           className="pointer-events-none absolute inset-x-0 z-10 flex justify-center px-4"
-          style={{ bottom: 'calc(var(--z-composer-height, 10rem) + 1rem)' }}
+          style={{ bottom: 'calc(var(--z-composer-height, 10rem) - 0.35rem)' }}
         >
           <button
             type="button"
             onClick={() => scrollToBottom('smooth')}
             aria-label="Scroll to bottom"
-            className="pointer-events-auto inline-flex items-center justify-center w-9 h-9 rounded-full bg-[var(--glass-bg-strong,var(--z-composer-bg))] backdrop-blur-[20px] border border-[var(--z-border-strong)] text-[var(--text-primary)] hover:bg-[var(--glass-bg-hover)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow-card)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="pointer-events-auto inline-flex items-center justify-center w-8 h-8 rounded-full bg-[var(--glass-bg-strong,var(--z-composer-bg))] backdrop-blur-[20px] border border-[var(--z-border-strong)] text-[var(--z-text-primary)] hover:bg-[var(--glass-bg-hover)] shadow-[inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow-card)] transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
-            <ArrowDown className="w-4 h-4" />
+            <ArrowDown className="w-3.5 h-3.5" />
           </button>
         </div>
       )}

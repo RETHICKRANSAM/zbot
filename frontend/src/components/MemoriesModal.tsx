@@ -269,17 +269,17 @@ export function MemoriesModal({
   };
 
   const inputClass =
-    'w-full px-3 py-2 rounded-xl border border-[var(--z-border-strong)] bg-[var(--glass-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-secondary)] focus:outline-none focus:border-[var(--z-accent)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors motion-reduce:transition-none';
+    'w-full px-3.5 py-2.5 rounded-xl border border-[var(--z-border)] bg-[var(--z-input-bg)] text-sm text-[var(--z-text-primary)] placeholder:text-[var(--z-text-muted)] hover:border-[var(--z-border-strong)] focus:outline-none focus:bg-[var(--glass-bg-strong)] focus:border-[var(--z-accent)] focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]/35 disabled:opacity-50 disabled:cursor-not-allowed transition-colors motion-reduce:transition-none';
 
   const switchClass =
-    "relative inline-flex h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full border border-[var(--z-border-strong)] bg-[var(--glass-bg)] transition-colors duration-200 motion-reduce:transition-none checked:bg-[var(--z-accent)] checked:border-[var(--z-accent)] before:content-[''] before:pointer-events-none before:block before:h-4 before:w-4 before:rounded-full before:bg-[var(--z-text-secondary)] before:transition-transform before:duration-200 motion-reduce:before:transition-none before:translate-x-[3px] before:translate-y-[3px] checked:before:translate-x-[23px] checked:before:bg-[var(--z-accent-contrast)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)] disabled:opacity-50 disabled:cursor-not-allowed";
+    "relative inline-flex h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full border border-[var(--z-border-strong)] bg-[var(--z-highlight-soft)] transition-colors duration-200 motion-reduce:transition-none checked:bg-[var(--z-accent)] checked:border-[var(--z-accent)] before:content-[''] before:pointer-events-none before:block before:h-4 before:w-4 before:rounded-full before:bg-[var(--z-text-secondary)] before:transition-transform before:duration-200 motion-reduce:before:transition-none before:translate-x-[3px] before:translate-y-[3px] checked:before:translate-x-[23px] checked:before:bg-[var(--z-accent-contrast)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--z-bg)] disabled:opacity-50 disabled:cursor-not-allowed";
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="memories-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] bg-[#080808]/45 dark:bg-[#080808]/65 backdrop-blur-[6px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] bg-black/35 dark:bg-black/60 backdrop-blur-[8px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) handleRequestClose();
       }}
@@ -287,22 +287,24 @@ export function MemoriesModal({
       <div
         ref={dialogPanelRef}
         tabIndex={-1}
-        className="z-glass-modal w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl text-[var(--z-text-primary)] focus:outline-none z-fade-up motion-reduce:animate-none"
+        className="z-glass-modal w-full max-w-2xl max-h-[90dvh] flex flex-col overflow-hidden rounded-[24px] text-[var(--z-text-primary)] focus:outline-none z-fade-up motion-reduce:animate-none"
       >
-        <div className="sticky top-0 z-10 shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--z-border)] bg-[var(--glass-bg-strong)]">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Brain className="w-5 h-5 shrink-0 text-[var(--z-accent)]" aria-hidden="true" />
-            <div className="min-w-0">
+        <div className="sticky top-0 z-10 shrink-0 flex items-center justify-between gap-3 px-5 sm:px-6 py-4 border-b border-[var(--z-border)] bg-[var(--glass-bg-strong)] backdrop-blur-md">
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="h-9 w-9 rounded-xl border border-[var(--z-border)] bg-[var(--z-accent-soft)] inline-flex items-center justify-center shrink-0">
+              <Brain className="w-4 h-4 text-[var(--z-accent)]" aria-hidden="true" />
+            </span>
+            <div className="min-w-0 flex items-baseline gap-2.5">
               <h2
                 id="memories-modal-title"
-                className="text-lg font-semibold tracking-tight text-[var(--z-text-primary)] truncate"
+                className="font-editorial text-[26px] font-medium leading-none tracking-[-0.015em] text-[var(--z-text-primary)] truncate"
               >
                 Memories
               </h2>
+              <span className="px-2 py-0.5 rounded-full border border-[var(--z-border)] bg-[var(--glass-bg)] text-[11px] font-medium text-[var(--z-text-secondary)] shrink-0">
+                {memories.length}
+              </span>
             </div>
-            <span className="px-2 py-0.5 rounded-full border border-[var(--z-border)] bg-[var(--glass-bg)] text-xs font-medium text-[var(--z-text-secondary)] shrink-0">
-              {memories.length}
-            </span>
           </div>
           <button
             ref={closeButtonRef}
@@ -310,9 +312,9 @@ export function MemoriesModal({
             disabled={isBusy}
             onClick={handleRequestClose}
             aria-label="Close memories"
-            className="h-9 w-9 inline-flex items-center justify-center rounded-xl text-[var(--z-text-secondary)] hover:text-[var(--z-text-primary)] hover:bg-[var(--z-surface-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors motion-reduce:transition-none shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+            className="h-9 w-9 inline-flex items-center justify-center rounded-full border border-transparent text-[var(--z-text-muted)] hover:text-[var(--z-text-primary)] hover:border-[var(--z-border)] hover:bg-[var(--z-surface-hover)] disabled:opacity-50 disabled:cursor-not-allowed transition-colors motion-reduce:transition-none shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         </div>
 
@@ -332,6 +334,7 @@ export function MemoriesModal({
             </div>
             <input
               id="memories-enabled-toggle"
+              name="memory_enabled"
               type="checkbox"
               checked={memoryEnabled}
               disabled={!onToggleEnabled || togglingEnabled}
@@ -368,6 +371,7 @@ export function MemoriesModal({
                 </label>
                 <select
                   id="new-memory-category"
+                  name="new_memory_category"
                   value={newCategory}
                   disabled={adding}
                   onChange={(e) => setNewCategory(e.target.value)}
@@ -383,6 +387,7 @@ export function MemoriesModal({
             </div>
             <textarea
               id="new-memory-content"
+              name="new_memory_content"
               rows={2}
               maxLength={MAX_MEMORY_LENGTH}
               disabled={adding}
@@ -467,6 +472,8 @@ export function MemoriesModal({
                             Editing memory
                           </span>
                           <select
+                            id={`edit-memory-category-${item.id}`}
+                            name="edit_memory_category"
                             aria-label="Edit memory category"
                             value={editCategory}
                             disabled={savingEdit}
@@ -488,6 +495,8 @@ export function MemoriesModal({
                           </select>
                         </div>
                         <textarea
+                          id={`edit-memory-content-${item.id}`}
+                          name="edit_memory_content"
                           aria-label="Edit memory content"
                           rows={2}
                           maxLength={MAX_MEMORY_LENGTH}
