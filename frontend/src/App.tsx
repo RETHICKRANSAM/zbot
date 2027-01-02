@@ -15,6 +15,7 @@ import {
 import { AuthScreen } from './components/AuthScreen';
 import { BrandMark } from './components/BrandMark';
 import { Composer } from './components/Composer';
+import { SnowfallEffect, isWinterSeason } from './components/effects/SnowfallEffect';
 import { MessageList } from './components/MessageList';
 import { Sidebar } from './components/Sidebar';
 
@@ -90,6 +91,20 @@ import type {
 
 const MAX_VOICE_CACHE_ENTRIES = 25;
 const CONVERSATIONS_PAGE_SIZE = 50;
+const WINTER_SNOWFALL_STORAGE_KEY = 'zchatbot-winter-snowfall';
+
+function readWinterSnowfallPreference(): boolean {
+  const seasonalDefault = isWinterSeason();
+  if (typeof window === 'undefined') return seasonalDefault;
+  try {
+    const stored = window.localStorage.getItem(WINTER_SNOWFALL_STORAGE_KEY);
+    if (stored === 'true') return true;
+    if (stored === 'false') return false;
+    return seasonalDefault;
+  } catch {
+    return seasonalDefault;
+  }
+}
 
 function resolveTtsLanguageCode(pref?: VoiceLanguagePreference | null): string | undefined {
   if (pref === 'english') return 'en';
@@ -277,11 +292,22 @@ export function App() {
   // Layout state
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [winterSnowfallEnabled, setWinterSnowfallEnabled] = useState<boolean>(
+    readWinterSnowfallPreference
+  );
   const [workspaceMode, setWorkspaceMode] = useState<'chat' | 'images'>('chat');
   const [editSeedImage, setEditSeedImage] = useState<ImageRecord | null>(null);
   const [editSeedFile, setEditSeedFile] = useState<File | null>(null);
   const clearEditSeedImage = useCallback(() => setEditSeedImage(null), []);
   const clearEditSeedFile = useCallback(() => setEditSeedFile(null), []);
+  const handleToggleWinterSnowfall = useCallback((enabled: boolean) => {
+    setWinterSnowfallEnabled(enabled);
+    try {
+      window.localStorage.setItem(WINTER_SNOWFALL_STORAGE_KEY, enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage errors (e.g., private browsing / quota)
+    }
+  }, []);
 
   // Conversations list state
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -2818,7 +2844,8 @@ export function App() {
       <div className="relative min-h-dvh flex items-center justify-center overflow-hidden px-[max(1rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] z-obsidian-backdrop text-[var(--z-text-secondary)]">
         <div aria-hidden="true" className="z-light-glass-orbs" />
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid" />
-        <div className="relative flex flex-col items-center gap-4 text-sm font-medium z-fade-up motion-reduce:animate-none">
+        <SnowfallEffect enabled={winterSnowfallEnabled} />
+        <div className="relative z-10 flex flex-col items-center gap-4 text-sm font-medium z-fade-up motion-reduce:animate-none">
           <BrandMark size="lg" glow />
           <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full border border-[var(--z-border)] bg-[var(--glass-bg-strong)] shadow-[var(--z-shadow-card)]">
             <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--z-accent)]" />
@@ -2831,12 +2858,15 @@ export function App() {
 
   if (!session) {
     return (
-      <AuthScreen
-        theme={theme}
-        isDark={isDark}
-        onToggleTheme={handleToggleTheme}
-        sessionNotice={authNotice}
-      />
+      <>
+        <SnowfallEffect enabled={winterSnowfallEnabled} />
+        <AuthScreen
+          theme={theme}
+          isDark={isDark}
+          onToggleTheme={handleToggleTheme}
+          sessionNotice={authNotice}
+        />
+      </>
     );
   }
 
@@ -2858,6 +2888,7 @@ export function App() {
     <div className="relative flex h-dvh overflow-hidden z-obsidian-backdrop text-[var(--z-text-primary)]">
       <div aria-hidden="true" className="z-light-glass-orbs" />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid" />
+      <SnowfallEffect enabled={winterSnowfallEnabled} />
 
       <Sidebar
         isOpen={mobileSidebarOpen}
@@ -2899,7 +2930,7 @@ export function App() {
         searchInputRef={searchInputRef}
       />
 
-      <div className="relative flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+      <div className="relative z-10 flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         {/* Slim Understated Floating Glass Header */}
         <div className="pointer-events-none absolute top-0 inset-x-0 z-30 flex flex-col">
           <header className="pointer-events-auto z-glass-header pt-[env(safe-area-inset-top)]">
@@ -3127,6 +3158,8 @@ export function App() {
             onRetryLoad={() => void loadSettings()}
             onSave={handleSaveSettings}
             onThemeChange={setTheme}
+            winterSnowfallEnabled={winterSnowfallEnabled}
+            onToggleWinterSnowfall={handleToggleWinterSnowfall}
             voiceOptions={voiceCatalog}
             voicePreviewStatus={voicePreviewStatus}
             voicePreviewError={voicePreviewError}

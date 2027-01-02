@@ -154,6 +154,8 @@ interface SettingsModalProps {
   onExportAccountData?: (format: AccountExportFormat) => void | Promise<void>;
   onDeleteAccount?: () => void | Promise<void>;
   onSignOut?: () => void | Promise<void>;
+  winterSnowfallEnabled?: boolean;
+  onToggleWinterSnowfall?: (enabled: boolean) => void;
 }
 
 export function SettingsModal({
@@ -177,6 +179,8 @@ export function SettingsModal({
   onExportAccountData,
   onDeleteAccount,
   onSignOut,
+  winterSnowfallEnabled = true,
+  onToggleWinterSnowfall,
 }: SettingsModalProps) {
   const [displayName, setDisplayName] = useState('');
   const [theme, setTheme] = useState<ThemeMode>('system');
@@ -773,6 +777,31 @@ export function SettingsModal({
                     );
                   })}
                 </div>
+
+                {onToggleWinterSnowfall && (
+                  <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--z-border)] bg-[var(--glass-bg)] px-3.5 py-3">
+                    <div className="min-w-0 flex-1">
+                      <label
+                        htmlFor="settings-winter-snowfall"
+                        className="block text-sm font-medium text-[var(--z-text-primary)] cursor-pointer"
+                      >
+                        Winter snowfall
+                      </label>
+                      <p className="text-xs mt-0.5 text-[var(--z-text-secondary)]">
+                        Subtle ambient snow across light and dark themes.
+                      </p>
+                    </div>
+                    <input
+                      id="settings-winter-snowfall"
+                      name="winter_snowfall"
+                      type="checkbox"
+                      disabled={saving}
+                      checked={winterSnowfallEnabled}
+                      onChange={(e) => onToggleWinterSnowfall(e.target.checked)}
+                      className={checkboxSwitchClass}
+                    />
+                  </div>
+                )}
               </section>
 
               {/* Provider & Model (F5) */}

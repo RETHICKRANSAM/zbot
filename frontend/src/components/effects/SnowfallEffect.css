@@ -1,0 +1,83 @@
+/* Minimal ambient Winter Snowfall layer (GPU translate3d only, zero deps) */
+
+.z-snow-layer,
+.light .z-snow-layer {
+  --z-snow-color: rgba(145, 152, 165, 0.72);
+  --z-snow-color-sparkle: rgba(120, 128, 142, 0.85);
+  --z-snow-color-champagne: rgba(165, 139, 97, 0.58);
+}
+
+.dark .z-snow-layer {
+  --z-snow-color: rgba(255, 255, 255, 0.75);
+  --z-snow-color-sparkle: rgba(255, 252, 244, 0.92);
+  --z-snow-color-champagne: rgba(232, 210, 172, 0.68);
+}
+
+.z-snow-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 5;
+  contain: layout style paint;
+}
+
+.z-snow-flake {
+  position: absolute;
+  top: -12px;
+  border-radius: 9999px;
+  pointer-events: none;
+  opacity: var(--z-snow-opacity, 0.5);
+  background-color: var(--z-snow-color);
+  will-change: transform;
+  animation-name: zSnowFall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-fill-mode: both;
+}
+
+.z-snow-flake--champagne {
+  background-color: var(--z-snow-color-champagne);
+}
+
+.z-snow-flake--sparkle {
+  background-color: var(--z-snow-color-sparkle);
+}
+
+.dark .z-snow-flake--champagne.z-snow-flake--sparkle {
+  background-color: rgba(244, 228, 198, 0.86);
+}
+
+@keyframes zSnowFall {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  25% {
+    transform: translate3d(calc(var(--z-snow-drift, 0px) * 0.72), 26vh, 0);
+  }
+  50% {
+    transform: translate3d(calc(var(--z-snow-drift, 0px) * -0.42), 52vh, 0);
+  }
+  75% {
+    transform: translate3d(calc(var(--z-snow-drift, 0px) * 0.88), 78vh, 0);
+  }
+  100% {
+    transform: translate3d(calc(var(--z-snow-drift, 0px) * -0.25), calc(100vh + 28px), 0);
+  }
+}
+
+@media (max-width: 767px) {
+  .z-snow-flake--desktop-only {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .z-snow-layer {
+    display: none !important;
+  }
+
+  .z-snow-flake {
+    animation: none !important;
+  }
+}
