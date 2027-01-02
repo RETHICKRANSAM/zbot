@@ -907,7 +907,7 @@ export function Composer({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
-          className={`z-glass-composer rounded-[22px] p-2.5 sm:px-3.5 sm:py-3 transition-all duration-200 motion-reduce:transition-none ${
+          className={`z-glass-composer z-composer-glow rounded-[22px] p-2.5 sm:px-3.5 sm:py-3 transition-all duration-200 motion-reduce:transition-none ${
             isDragActive
               ? 'border-[var(--z-accent)] ring-2 ring-[var(--z-accent-soft)]'
               : 'focus-within:border-[var(--z-border-strong)] focus-within:ring-1 focus-within:ring-[var(--z-accent-soft)]'
@@ -1186,7 +1186,11 @@ export function Composer({
                 disabled={!value.trim() || disabled || voiceState !== 'idle'}
                 aria-label="Send message"
                 title="Send message"
-                className="inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 sm:w-9 sm:h-9 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-95 motion-reduce:active:scale-100 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:bg-[var(--z-accent)] shadow-[var(--z-shadow-card)] transition-all duration-150 shrink-0 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                className={`inline-flex items-center justify-center min-w-[40px] min-h-[40px] sm:min-w-0 sm:min-h-0 sm:w-9 sm:h-9 rounded-xl bg-[var(--z-accent)] text-[var(--z-accent-contrast)] hover:bg-[var(--z-accent-hover)] active:scale-95 motion-reduce:active:scale-100 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:bg-[var(--z-accent)] shadow-[var(--z-shadow-card)] transition-all duration-200 shrink-0 touch-manipulation focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)] ${
+                  value.trim() && !disabled && voiceState === 'idle'
+                    ? 'scale-100 hover:-translate-y-px'
+                    : 'scale-[0.94]'
+                }`}
               >
                 <ArrowUp className="w-4 h-4" />
               </button>

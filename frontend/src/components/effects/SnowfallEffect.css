@@ -44,8 +44,32 @@
   background-color: var(--z-snow-color-sparkle);
 }
 
+.z-snow-flake--sparkle::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 9999px;
+  background-color: var(--z-snow-color-sparkle);
+  animation: zSnowTwinkle 3.4s ease-in-out infinite;
+}
+
 .dark .z-snow-flake--champagne.z-snow-flake--sparkle {
   background-color: rgba(244, 228, 198, 0.86);
+}
+
+.dark .z-snow-flake--champagne.z-snow-flake--sparkle::before {
+  background-color: rgba(255, 248, 232, 0.92);
+}
+
+@keyframes zSnowTwinkle {
+  0%, 100% {
+    opacity: 0.15;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.45);
+  }
 }
 
 @keyframes zSnowFall {
@@ -78,6 +102,10 @@
   }
 
   .z-snow-flake {
+    animation: none !important;
+  }
+
+  .z-snow-flake--sparkle::before {
     animation: none !important;
   }
 }

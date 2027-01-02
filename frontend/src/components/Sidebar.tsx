@@ -695,7 +695,7 @@ export function Sidebar({
                       {isActive && (
                         <span
                           aria-hidden="true"
-                          className="w-[2.5px] h-4 rounded-full bg-[var(--z-accent)] shrink-0"
+                          className="w-[2.5px] h-4 rounded-full bg-[var(--z-accent)] shrink-0 z-active-bar"
                         />
                       )}
                       <button

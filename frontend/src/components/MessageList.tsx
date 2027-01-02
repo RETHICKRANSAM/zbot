@@ -900,7 +900,7 @@ function UserMessageRow({
   }
 
   return (
-    <div className="group/user flex flex-col items-end gap-1.5 z-fade-up">
+    <div className="group/user flex flex-col items-end gap-1.5 z-msg-enter">
       <div className="max-w-[85%] sm:max-w-[74%] rounded-[20px] rounded-br-[6px] px-4 sm:px-5 py-3 bg-[var(--z-user-bg)] text-[var(--z-user-text)] border border-[var(--z-border)] backdrop-blur-[12px] text-[15px] leading-[1.65] whitespace-pre-wrap break-words shadow-[inset_0_1px_0_var(--z-glass-specular-soft),var(--z-shadow-card)]">
         {msg.content}
       </div>
@@ -1017,7 +1017,7 @@ const MessageRow = memo(
       msg.status === 'streaming' && Boolean(retryNotice) && !showDefaultStreamingIndicator;
 
     return (
-      <div className="group/assistant flex items-start gap-3.5 sm:gap-4 z-fade-up">
+      <div className="group/assistant flex items-start gap-3.5 sm:gap-4 z-msg-enter">
         <BrandMark size="sm" className="mt-0.5 shrink-0" />
 
         <div className="flex-1 min-w-0 pt-0.5">
@@ -1512,39 +1512,51 @@ export function MessageList({
         style={{ paddingBottom: 'calc(var(--z-composer-height, 10.5rem) + 1.5rem)' }}
       >
         <div className="min-h-full flex flex-col py-8 sm:py-12">
-          <div className="relative my-auto max-w-[820px] w-full mx-auto text-center space-y-10 sm:space-y-12 z-fade-up">
+          <div className="relative my-auto max-w-[820px] w-full mx-auto text-center space-y-10 sm:space-y-12">
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute left-1/2 top-0 -translate-x-1/2 -translate-y-1/4 w-[320px] sm:w-[540px] h-[240px] rounded-full bg-[var(--z-accent-soft)] opacity-50 blur-3xl"
+              className="pointer-events-none absolute left-1/2 top-0 w-[340px] sm:w-[580px] h-[260px] rounded-full bg-[var(--z-accent-soft)] blur-3xl z-aura-breathe"
             />
             <div className="relative space-y-5">
               <div className="inline-flex flex-col items-center gap-5">
-                <BrandMark size="lg" glow />
-                <p className="text-[11px] font-medium uppercase tracking-[0.26em] text-[var(--z-text-muted)]">
+                <div className="z-stagger" style={{ '--z-delay': '0ms' } as React.CSSProperties}>
+                  <BrandMark size="lg" glow />
+                </div>
+                <p
+                  className="z-stagger text-[11px] font-medium uppercase tracking-[0.26em] text-[var(--z-text-muted)]"
+                  style={{ '--z-delay': '70ms' } as React.CSSProperties}
+                >
                   Intelligence, Refined.
                 </p>
               </div>
 
-              <h1 className="font-editorial text-[40px] sm:text-[56px] font-medium tracking-[-0.025em] leading-[1.06] text-[var(--z-text-primary)]">
+              <h1
+                className="z-stagger font-editorial text-[40px] sm:text-[56px] font-medium tracking-[-0.025em] leading-[1.06] text-[var(--z-text-primary)]"
+                style={{ '--z-delay': '140ms' } as React.CSSProperties}
+              >
                 <span className="block">{greeting}</span>
                 <span className="block text-[var(--z-text-secondary)]">What shall we explore?</span>
               </h1>
-              <p className="text-sm sm:text-[15px] text-[var(--z-text-secondary)] max-w-md mx-auto leading-relaxed">
+              <p
+                className="z-stagger text-sm sm:text-[15px] text-[var(--z-text-secondary)] max-w-md mx-auto leading-relaxed"
+                style={{ '--z-delay': '210ms' } as React.CSSProperties}
+              >
                 Think deeper. Create freely. Discover more.
               </p>
             </div>
 
             <div className="relative grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-[680px] mx-auto text-left">
-              {STARTER_PROMPTS.map((item) => {
+              {STARTER_PROMPTS.map((item, idx) => {
                 const Icon = item.icon;
                 return (
                   <button
                     key={item.title}
                     type="button"
                     onClick={() => onSelectPrompt(item.prompt)}
-                    className="group relative z-glass-card px-4 py-3.5 sm:px-5 sm:py-4 rounded-2xl hover:-translate-y-0.5 transition-all duration-200 motion-reduce:transition-none motion-reduce:hover:translate-y-0 text-left flex items-start gap-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
+                    style={{ '--z-delay': `${270 + idx * 65}ms` } as React.CSSProperties}
+                    className="group z-stagger z-sheen-card z-glass-card px-4 py-3.5 sm:px-5 sm:py-4 rounded-2xl hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.99] transition-all duration-200 motion-reduce:transition-none motion-reduce:hover:translate-y-0 text-left flex items-start gap-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--z-accent)]"
                   >
-                    <div className="w-8 h-8 rounded-xl bg-[var(--z-accent-soft)] border border-[var(--z-border)] group-hover:border-[var(--z-border-strong)] flex items-center justify-center text-[var(--z-accent)] shrink-0 mt-0.5 transition-colors duration-150">
+                    <div className="w-8 h-8 rounded-xl bg-[var(--z-accent-soft)] border border-[var(--z-border)] group-hover:border-[var(--z-border-strong)] group-hover:scale-105 flex items-center justify-center text-[var(--z-accent)] shrink-0 mt-0.5 transition-all duration-200 motion-reduce:group-hover:scale-100">
                       <Icon className="w-4 h-4" />
                     </div>
                     <div className="min-w-0 flex-1 space-y-0.5">
@@ -1552,7 +1564,7 @@ export function MessageList({
                         <p className="text-[13.5px] font-semibold text-[var(--z-text-primary)] truncate">
                           {item.title}
                         </p>
-                        <ArrowUpRight className="w-3.5 h-3.5 text-[var(--z-text-muted)] group-hover:text-[var(--z-accent)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0 transition-all duration-150 motion-reduce:transition-none" />
+                        <ArrowUpRight className="w-3.5 h-3.5 text-[var(--z-text-muted)] group-hover:text-[var(--z-accent)] group-hover:translate-x-0.5 group-hover:-translate-y-0.5 shrink-0 transition-all duration-200 motion-reduce:transition-none" />
                       </div>
                       <p className="text-xs text-[var(--z-text-secondary)] truncate">
                         {item.description}
