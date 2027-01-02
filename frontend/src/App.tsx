@@ -17,6 +17,7 @@ import { BrandMark } from './components/BrandMark';
 import { Composer } from './components/Composer';
 import { SnowfallEffect, isWinterSeason } from './components/effects/SnowfallEffect';
 import { ChampagneRippleEffect } from './components/effects/ChampagneRippleEffect';
+import { CustomCursor } from './components/effects/CustomCursor';
 import { MessageList } from './components/MessageList';
 import { Sidebar } from './components/Sidebar';
 
@@ -93,6 +94,18 @@ import type {
 const MAX_VOICE_CACHE_ENTRIES = 25;
 const CONVERSATIONS_PAGE_SIZE = 50;
 const WINTER_SNOWFALL_STORAGE_KEY = 'zchatbot-winter-snowfall';
+const CUSTOM_CURSOR_STORAGE_KEY = 'zchatbot-custom-cursor';
+
+function readCustomCursorPreference(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const stored = window.localStorage.getItem(CUSTOM_CURSOR_STORAGE_KEY);
+    if (stored === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
 
 function readWinterSnowfallPreference(): boolean {
   const seasonalDefault = isWinterSeason();
@@ -296,6 +309,9 @@ export function App() {
   const [winterSnowfallEnabled, setWinterSnowfallEnabled] = useState<boolean>(
     readWinterSnowfallPreference
   );
+  const [customCursorEnabled, setCustomCursorEnabled] = useState<boolean>(
+    readCustomCursorPreference
+  );
   const [workspaceMode, setWorkspaceMode] = useState<'chat' | 'images'>('chat');
   const [editSeedImage, setEditSeedImage] = useState<ImageRecord | null>(null);
   const [editSeedFile, setEditSeedFile] = useState<File | null>(null);
@@ -305,6 +321,14 @@ export function App() {
     setWinterSnowfallEnabled(enabled);
     try {
       window.localStorage.setItem(WINTER_SNOWFALL_STORAGE_KEY, enabled ? 'true' : 'false');
+    } catch {
+      // ignore storage errors (e.g., private browsing / quota)
+    }
+  }, []);
+  const handleToggleCustomCursor = useCallback((enabled: boolean) => {
+    setCustomCursorEnabled(enabled);
+    try {
+      window.localStorage.setItem(CUSTOM_CURSOR_STORAGE_KEY, enabled ? 'true' : 'false');
     } catch {
       // ignore storage errors (e.g., private browsing / quota)
     }
@@ -2845,6 +2869,7 @@ export function App() {
       <div className="relative min-h-dvh flex items-center justify-center overflow-hidden px-[max(1rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] z-obsidian-backdrop text-[var(--z-text-secondary)]">
         <div aria-hidden="true" className="z-light-glass-orbs" />
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid" />
+        <CustomCursor enabled={customCursorEnabled} />
         {isDark ? (
           <SnowfallEffect enabled={winterSnowfallEnabled} />
         ) : (
@@ -2864,6 +2889,7 @@ export function App() {
   if (!session) {
     return (
       <>
+        <CustomCursor enabled={customCursorEnabled} />
         {isDark ? (
           <SnowfallEffect enabled={winterSnowfallEnabled} />
         ) : (
@@ -2897,6 +2923,7 @@ export function App() {
     <div className="relative flex h-dvh overflow-hidden z-obsidian-backdrop text-[var(--z-text-primary)]">
       <div aria-hidden="true" className="z-light-glass-orbs" />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid" />
+      <CustomCursor enabled={customCursorEnabled} />
       {isDark ? (
         <SnowfallEffect enabled={winterSnowfallEnabled} />
       ) : (
@@ -3173,6 +3200,8 @@ export function App() {
             onThemeChange={setTheme}
             winterSnowfallEnabled={winterSnowfallEnabled}
             onToggleWinterSnowfall={handleToggleWinterSnowfall}
+            customCursorEnabled={customCursorEnabled}
+            onToggleCustomCursor={handleToggleCustomCursor}
             voiceOptions={voiceCatalog}
             voicePreviewStatus={voicePreviewStatus}
             voicePreviewError={voicePreviewError}

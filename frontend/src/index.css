@@ -877,3 +877,136 @@
   color: #C7D3B8;
   background-color: rgba(183, 194, 168, 0.12);
 }
+
+/* ============================================================================
+   ZENITH GLASS — Editorial Magnetic Dot + Lagging Ring Custom Cursor
+   ============================================================================ */
+.z-cursor-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+}
+
+.z-cursor-ring,
+.z-cursor-dot {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, width, height, opacity;
+}
+
+.z-cursor-ring {
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  border: 1.25px solid rgba(74, 58, 38, 0.72);
+  background-color: rgba(108, 86, 52, 0);
+  transition:
+    width 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease,
+    border-color 0.18s ease,
+    background-color 0.18s ease;
+}
+
+.z-cursor-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: #4A3A26;
+  transition:
+    width 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 0.16s ease,
+    opacity 0.16s ease,
+    background-color 0.16s ease;
+}
+
+/* Dark theme — Smoked Mocha / Champagne Gold */
+.dark .z-cursor-ring {
+  border-color: rgba(214, 195, 160, 0.68);
+  background-color: rgba(214, 195, 160, 0);
+}
+
+.dark .z-cursor-dot {
+  background-color: #DFCAAA;
+}
+
+/* Visible states */
+.z-cursor-ring[data-visible='true'],
+.z-cursor-dot[data-visible='true'] {
+  opacity: 1;
+}
+
+/* Interactive hover morph */
+.z-cursor-ring[data-mode='pointer'] {
+  width: 44px;
+  height: 44px;
+  border-color: rgba(74, 58, 38, 0.9);
+  background-color: rgba(108, 86, 52, 0.1);
+}
+
+.dark .z-cursor-ring[data-mode='pointer'] {
+  border-color: rgba(232, 214, 180, 0.9);
+  background-color: rgba(214, 195, 160, 0.12);
+}
+
+.z-cursor-dot[data-mode='pointer'] {
+  width: 5px;
+  height: 5px;
+}
+
+/* Text input morph — crisp vertical I-beam */
+.z-cursor-ring[data-mode='text'] {
+  width: 14px;
+  height: 14px;
+  opacity: 0;
+}
+
+.z-cursor-dot[data-mode='text'] {
+  width: 2px;
+  height: 20px;
+  border-radius: 2px;
+}
+
+/* Disabled control state */
+.z-cursor-ring[data-mode='disabled'][data-visible='true'],
+.z-cursor-dot[data-mode='disabled'][data-visible='true'] {
+  opacity: 0.4;
+}
+
+/* Click pinch feedback (pairs cleanly with Light theme ripples) */
+.z-cursor-ring[data-pressed='true']:not([data-mode='text']) {
+  width: 24px;
+  height: 24px;
+  background-color: rgba(108, 86, 52, 0.18);
+}
+
+.dark .z-cursor-ring[data-pressed='true']:not([data-mode='text']) {
+  width: 24px;
+  height: 24px;
+  background-color: rgba(214, 195, 160, 0.22);
+}
+
+.z-cursor-dot[data-pressed='true']:not([data-mode='text']) {
+  width: 4.5px;
+  height: 4.5px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  body.has-custom-cursor,
+  body.has-custom-cursor * {
+    cursor: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce), (hover: none), (pointer: coarse) {
+  .z-cursor-layer {
+    display: none !important;
+  }
+}

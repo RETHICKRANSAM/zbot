@@ -156,6 +156,8 @@ interface SettingsModalProps {
   onSignOut?: () => void | Promise<void>;
   winterSnowfallEnabled?: boolean;
   onToggleWinterSnowfall?: (enabled: boolean) => void;
+  customCursorEnabled?: boolean;
+  onToggleCustomCursor?: (enabled: boolean) => void;
 }
 
 export function SettingsModal({
@@ -181,6 +183,8 @@ export function SettingsModal({
   onSignOut,
   winterSnowfallEnabled = true,
   onToggleWinterSnowfall,
+  customCursorEnabled = true,
+  onToggleCustomCursor,
 }: SettingsModalProps) {
   const [displayName, setDisplayName] = useState('');
   const [theme, setTheme] = useState<ThemeMode>('system');
@@ -798,6 +802,31 @@ export function SettingsModal({
                       disabled={saving}
                       checked={winterSnowfallEnabled}
                       onChange={(e) => onToggleWinterSnowfall(e.target.checked)}
+                      className={checkboxSwitchClass}
+                    />
+                  </div>
+                )}
+
+                {onToggleCustomCursor && (
+                  <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--z-border)] bg-[var(--glass-bg)] px-3.5 py-3">
+                    <div className="min-w-0 flex-1">
+                      <label
+                        htmlFor="settings-custom-cursor"
+                        className="block text-sm font-medium text-[var(--z-text-primary)] cursor-pointer"
+                      >
+                        Custom cursor
+                      </label>
+                      <p className="text-xs mt-0.5 text-[var(--z-text-secondary)]">
+                        Editorial magnetic dot and lagging ring on desktop pointers.
+                      </p>
+                    </div>
+                    <input
+                      id="settings-custom-cursor"
+                      name="custom_cursor"
+                      type="checkbox"
+                      disabled={saving}
+                      checked={customCursorEnabled}
+                      onChange={(e) => onToggleCustomCursor(e.target.checked)}
                       className={checkboxSwitchClass}
                     />
                   </div>
