@@ -26,6 +26,12 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         ],
         "requires_api_key": True,
     },
+    "nvidia": {
+        "label": "NVIDIA NIM",
+        "base_url": "https://integrate.api.nvidia.com/v1",
+        "default_models": ["qwen/qwen4-35b-a3b"],
+        "requires_api_key": True,
+    },
     "ollama": {
         "label": "Ollama (Local)",
         "base_url": "http://localhost:11434/v1",
@@ -97,6 +103,9 @@ class Settings(BaseSettings):
     openrouter_available_models: str = (
         "openai/gpt-4o-mini,anthropic/claude-3.5-sonnet,google/gemini-2.5-flash"
     )
+    nvidia_api_key: SecretStr = SecretStr("")
+    nvidia_base_url: str = "https://integrate.api.nvidia.com/v1"
+    nvidia_available_models: str = "qwen/qwen4-35b-a3b"
     llm_default_temperature: float = Field(default=0.4, ge=0.0, le=2.0)
     llm_default_max_tokens: int = Field(default=2048, ge=64, le=32768)
     llm_timeout_seconds: float = Field(default=60.0, gt=1.0, le=300.0)
@@ -308,6 +317,24 @@ class Settings(BaseSettings):
                 base_url=or_base_url,
                 api_key=openrouter_key,
                 models=or_models,
+                requires_api_key=True,
+            )
+
+        nvidia_key = self.nvidia_api_key.get_secret_value().strip()
+        if nvidia_key and "nvidia" not in providers:
+            nv_preset = PROVIDER_PRESETS["nvidia"]
+            nv_models = [
+                m.strip()
+                for m in self.nvidia_available_models.split(",")
+                if m.strip()
+            ] or list(nv_preset["default_models"])
+            nv_base_url = (self.nvidia_base_url or str(nv_preset["base_url"])).strip().rstrip("/")
+            providers["nvidia"] = ResolvedProvider(
+                id="nvidia",
+                label=str(nv_preset["label"]),
+                base_url=nv_base_url,
+                api_key=nvidia_key,
+                models=nv_models,
                 requires_api_key=True,
             )
         return providers

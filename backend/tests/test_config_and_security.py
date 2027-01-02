@@ -319,3 +319,52 @@ async def test_openrouter_env_auto_registers_alongside_primary_provider(make_tes
         assert captured_headers[0]["x-title"] == "Z Chatbot"
 
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_nvidia_nim_env_auto_registers_alongside_primary_provider(make_test_app) -> None:
+    captured_headers: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_headers.append(dict(request.headers))
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=sse_bytes(["Qwen via NVIDIA ok"]),
+        )
+
+    app, client = make_test_app(
+        llm_handler=handler,
+        llm_provider="gemini",
+        llm_api_key="AIza-fake-gemini-key",
+        nvidia_api_key="nvapi-test-secret-nim",
+        nvidia_base_url="https://nvidia.local/v1",
+        nvidia_available_models="qwen/qwen4-35b-a3b",
+    )
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as api:
+        cfg_res = await api.get("/api/config")
+        assert cfg_res.status_code == 200
+        assert "nvapi-test-secret-nim" not in cfg_res.text
+        provider_map = {p["id"]: p for p in cfg_res.json()["providers"]}
+        assert set(provider_map.keys()) == {"gemini", "nvidia"}
+        assert provider_map["nvidia"]["models"] == ["qwen/qwen4-35b-a3b"]
+
+        patch_res = await api.patch(
+            "/api/settings",
+            json={"provider": "nvidia", "model": "qwen/qwen4-35b-a3b"},
+            headers=headers,
+        )
+        assert patch_res.status_code == 200
+
+        stream_res = await api.post(
+            "/api/chat/stream",
+            json={"content": "Ping"},
+            headers=headers,
+        )
+        assert stream_res.status_code == 200
+        assert captured_headers[0]["authorization"] == "Bearer nvapi-test-secret-nim"
+
+    await client.aclose()
