@@ -16,6 +16,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { BrandMark } from './components/BrandMark';
 import { Composer } from './components/Composer';
 import { SnowfallEffect, isWinterSeason } from './components/effects/SnowfallEffect';
+import { ChampagneRippleEffect } from './components/effects/ChampagneRippleEffect';
 import { MessageList } from './components/MessageList';
 import { Sidebar } from './components/Sidebar';
 
@@ -2844,7 +2845,11 @@ export function App() {
       <div className="relative min-h-dvh flex items-center justify-center overflow-hidden px-[max(1rem,env(safe-area-inset-left))] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] z-obsidian-backdrop text-[var(--z-text-secondary)]">
         <div aria-hidden="true" className="z-light-glass-orbs" />
         <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid" />
-        <SnowfallEffect enabled={winterSnowfallEnabled} />
+        {isDark ? (
+          <SnowfallEffect enabled={winterSnowfallEnabled} />
+        ) : (
+          <ChampagneRippleEffect enabled={winterSnowfallEnabled} />
+        )}
         <div className="relative z-10 flex flex-col items-center gap-4 text-sm font-medium z-fade-up motion-reduce:animate-none">
           <BrandMark size="lg" glow />
           <div className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full border border-[var(--z-border)] bg-[var(--glass-bg-strong)] shadow-[var(--z-shadow-card)]">
@@ -2859,7 +2864,11 @@ export function App() {
   if (!session) {
     return (
       <>
-        <SnowfallEffect enabled={winterSnowfallEnabled} />
+        {isDark ? (
+          <SnowfallEffect enabled={winterSnowfallEnabled} />
+        ) : (
+          <ChampagneRippleEffect enabled={winterSnowfallEnabled} />
+        )}
         <AuthScreen
           theme={theme}
           isDark={isDark}
@@ -2888,7 +2897,11 @@ export function App() {
     <div className="relative flex h-dvh overflow-hidden z-obsidian-backdrop text-[var(--z-text-primary)]">
       <div aria-hidden="true" className="z-light-glass-orbs" />
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-ambient-grid" />
-      <SnowfallEffect enabled={winterSnowfallEnabled} />
+      {isDark ? (
+        <SnowfallEffect enabled={winterSnowfallEnabled} />
+      ) : (
+        <ChampagneRippleEffect enabled={winterSnowfallEnabled} />
+      )}
 
       <Sidebar
         isOpen={mobileSidebarOpen}

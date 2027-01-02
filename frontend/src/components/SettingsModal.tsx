@@ -788,7 +788,7 @@ export function SettingsModal({
                         Winter snowfall
                       </label>
                       <p className="text-xs mt-0.5 text-[var(--z-text-secondary)]">
-                        Subtle ambient snow across light and dark themes.
+                        Snowfall in dark mode, interactive champagne ripples in light mode.
                       </p>
                     </div>
                     <input

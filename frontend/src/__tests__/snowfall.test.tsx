@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { SnowfallEffect, generateSnowflakes, isWinterSeason } from '../components/effects/SnowfallEffect';
+import { ChampagneRippleEffect } from '../components/effects/ChampagneRippleEffect';
 import { SettingsModal } from '../components/SettingsModal';
 import type { PublicConfig, UserSettings } from '../types/api';
 
@@ -173,5 +174,16 @@ describe('Winter Snowfall effect', () => {
     expect(toggle.checked).toBe(false);
     fireEvent.click(toggle);
     expect(onToggle).toHaveBeenCalledWith(true);
+  });
+
+  it('renders interactive ChampagneRippleEffect canvas safely and returns null when disabled', () => {
+    const { rerender } = render(<ChampagneRippleEffect enabled={true} />);
+    const canvas = screen.getByTestId('champagne-ripple-effect');
+    expect(canvas.tagName).toBe('CANVAS');
+    expect(canvas).toHaveAttribute('aria-hidden', 'true');
+    expect(canvas.className).toContain('pointer-events-none');
+
+    rerender(<ChampagneRippleEffect enabled={false} />);
+    expect(screen.queryByTestId('champagne-ripple-effect')).toBeNull();
   });
 });
