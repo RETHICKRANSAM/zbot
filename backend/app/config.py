@@ -92,6 +92,11 @@ class Settings(BaseSettings):
     llm_default_model: str = "gpt-4o-mini"
     llm_available_models: str = "gpt-4o-mini,gpt-4o,gpt-4.1-mini"
     llm_providers_json: str = ""
+    openrouter_api_key: SecretStr = SecretStr("")
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_available_models: str = (
+        "openai/gpt-4o-mini,anthropic/claude-3.5-sonnet,google/gemini-2.5-flash"
+    )
     llm_default_temperature: float = Field(default=0.4, ge=0.0, le=2.0)
     llm_default_max_tokens: int = Field(default=2048, ge=64, le=32768)
     llm_timeout_seconds: float = Field(default=60.0, gt=1.0, le=300.0)
@@ -286,6 +291,24 @@ class Settings(BaseSettings):
                 api_key=self.llm_api_key.get_secret_value().strip(),
                 models=primary_models,
                 requires_api_key=bool(preset["requires_api_key"]),
+            )
+
+        openrouter_key = self.openrouter_api_key.get_secret_value().strip()
+        if openrouter_key and "openrouter" not in providers:
+            or_preset = PROVIDER_PRESETS["openrouter"]
+            or_models = [
+                m.strip()
+                for m in self.openrouter_available_models.split(",")
+                if m.strip()
+            ] or list(or_preset["default_models"])
+            or_base_url = (self.openrouter_base_url or str(or_preset["base_url"])).strip().rstrip("/")
+            providers["openrouter"] = ResolvedProvider(
+                id="openrouter",
+                label=str(or_preset["label"]),
+                base_url=or_base_url,
+                api_key=openrouter_key,
+                models=or_models,
+                requires_api_key=True,
             )
         return providers
 

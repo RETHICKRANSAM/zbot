@@ -1414,6 +1414,9 @@ class LLMService:
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if provider.api_key:
             headers["Authorization"] = f"Bearer {provider.api_key}"
+        if provider.id == "openrouter":
+            headers["HTTP-Referer"] = "https://rethickransam.github.io/zbot/"
+            headers["X-Title"] = "Z Chatbot"
 
         payload: dict[str, Any] = {
             "model": model,

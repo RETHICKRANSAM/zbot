@@ -251,3 +251,71 @@ async def test_voice_settings_persistence_jsonb_merge_and_validation_bounds(make
         assert (await api.patch("/api/settings", json={"voice_language": "klingon"}, headers=headers)).status_code == 422
 
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_openrouter_env_auto_registers_alongside_primary_provider(make_test_app) -> None:
+    captured_headers: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_headers.append(dict(request.headers))
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=sse_bytes(["OpenRouter ok"]),
+        )
+
+    # Without key, OpenRouter is not registered
+    app_empty, client_empty = make_test_app(
+        llm_provider="gemini",
+        llm_api_key="AIza-fake-gemini-key",
+        openrouter_api_key="",
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_empty), base_url="http://test"
+    ) as api:
+        cfg = (await api.get("/api/config")).json()
+        assert [p["id"] for p in cfg["providers"]] == ["gemini"]
+    await client_empty.aclose()
+
+    # With OPENROUTER_API_KEY set, OpenRouter appears alongside Gemini and sends attribution headers
+    app, client = make_test_app(
+        llm_handler=handler,
+        llm_provider="gemini",
+        llm_api_key="AIza-fake-gemini-key",
+        openrouter_api_key="sk-or-v1-test-secret",
+        openrouter_base_url="https://openrouter.local/api/v1",
+        openrouter_available_models="openai/gpt-4o-mini,google/gemini-2.5-flash",
+    )
+    headers = {"Authorization": f"Bearer {make_jwt(USER_A_ID)}"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as api:
+        cfg_res = await api.get("/api/config")
+        assert cfg_res.status_code == 200
+        assert "sk-or-v1-test-secret" not in cfg_res.text
+        provider_map = {p["id"]: p for p in cfg_res.json()["providers"]}
+        assert set(provider_map.keys()) == {"gemini", "openrouter"}
+        assert provider_map["openrouter"]["models"] == [
+            "openai/gpt-4o-mini",
+            "google/gemini-2.5-flash",
+        ]
+
+        patch_res = await api.patch(
+            "/api/settings",
+            json={"provider": "openrouter", "model": "openai/gpt-4o-mini"},
+            headers=headers,
+        )
+        assert patch_res.status_code == 200
+
+        stream_res = await api.post(
+            "/api/chat/stream",
+            json={"content": "Ping"},
+            headers=headers,
+        )
+        assert stream_res.status_code == 200
+        assert captured_headers[0]["authorization"] == "Bearer sk-or-v1-test-secret"
+        assert captured_headers[0]["http-referer"] == "https://rethickransam.github.io/zbot/"
+        assert captured_headers[0]["x-title"] == "Z Chatbot"
+
+    await client.aclose()
