@@ -37,9 +37,9 @@ interface Spark {
 
 const MAX_RIPPLES = 6;
 const MAX_SPARKS = 28;
-const CONNECTION_RADIUS = 115;
-const CURSOR_LINK_RADIUS = 170;
-const CURSOR_REPEL_RADIUS = 140;
+const CONNECTION_RADIUS = 128;
+const CURSOR_LINK_RADIUS = 190;
+const CURSOR_REPEL_RADIUS = 145;
 
 function createSeededRandom(seed: number): () => number {
   let state = seed >>> 0;
@@ -55,14 +55,14 @@ function createMotes(width: number, height: number, count: number): Mote[] {
   const rand = createSeededRandom(0xc4a19a6e);
   const motes: Mote[] = [];
   for (let i = 0; i < count; i += 1) {
-    const baseRadius = 1.4 + rand() * 2.4;
+    const baseRadius = 1.8 + rand() * 2.6;
     motes.push({
       x: rand() * width,
       y: rand() * height,
       vx: (rand() - 0.5) * 0.24,
       vy: (rand() - 0.5) * 0.18,
       baseRadius,
-      alpha: 0.28 + rand() * 0.34,
+      alpha: 0.5 + rand() * 0.34,
       phase: rand() * Math.PI * 2,
       driftSpeed: 0.006 + rand() * 0.008,
       gold: rand() < 0.55,
@@ -154,8 +154,8 @@ export function ChampagneRippleEffect({
         x,
         y,
         radius: 6,
-        maxRadius: width < 768 ? 96 : 140,
-        alpha: 0.42,
+        maxRadius: width < 768 ? 104 : 152,
+        alpha: 0.68,
       });
 
       const burst = width < 768 ? 5 : 7;
@@ -170,9 +170,9 @@ export function ChampagneRippleEffect({
           y,
           vx: Math.cos(angle) * speed,
           vy: Math.sin(angle) * speed - 0.25,
-          radius: 1.3 + Math.random() * 1.8,
+          radius: 1.5 + Math.random() * 2.0,
           life: 0,
-          maxLife: 38 + Math.random() * 24,
+          maxLife: 40 + Math.random() * 24,
         });
       }
     };
@@ -215,7 +215,7 @@ export function ChampagneRippleEffect({
       const targetGlow = pointer.active ? 1 : 0;
       pointer.glow += (targetGlow - pointer.glow) * 0.06;
 
-      // Whisper-soft sunlit halo following the cursor
+      // Soft warm bronze halo following the cursor
       if (pointer.glow > 0.01) {
         const halo = ctx.createRadialGradient(
           pointer.x,
@@ -223,14 +223,14 @@ export function ChampagneRippleEffect({
           0,
           pointer.x,
           pointer.y,
-          190,
+          200,
         );
-        halo.addColorStop(0, `rgba(214, 195, 160, ${0.22 * pointer.glow})`);
-        halo.addColorStop(0.45, `rgba(197, 167, 123, ${0.09 * pointer.glow})`);
-        halo.addColorStop(1, 'rgba(214, 195, 160, 0)');
+        halo.addColorStop(0, `rgba(128, 102, 62, ${0.2 * pointer.glow})`);
+        halo.addColorStop(0.45, `rgba(108, 86, 52, ${0.09 * pointer.glow})`);
+        halo.addColorStop(1, 'rgba(108, 86, 52, 0)');
         ctx.fillStyle = halo;
         ctx.beginPath();
-        ctx.arc(pointer.x, pointer.y, 190, 0, Math.PI * 2);
+        ctx.arc(pointer.x, pointer.y, 200, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -259,10 +259,10 @@ export function ChampagneRippleEffect({
         if (m.y > height + 16) m.y = -16;
       }
 
-      // Gossamer silk threads connecting nearby motes
-      ctx.lineWidth = 0.8;
+      // Burnished bronze silk threads connecting nearby motes
       for (let i = 0; i < motes.length; i += 1) {
         const a = motes[i];
+        ctx.lineWidth = 1.05;
         for (let j = i + 1; j < motes.length; j += 1) {
           const b = motes[j];
           const dx = a.x - b.x;
@@ -270,8 +270,8 @@ export function ChampagneRippleEffect({
           const distSq = dx * dx + dy * dy;
           if (distSq < CONNECTION_RADIUS * CONNECTION_RADIUS) {
             const dist = Math.sqrt(distSq);
-            const lineAlpha = (1 - dist / CONNECTION_RADIUS) * 0.16;
-            ctx.strokeStyle = `rgba(165, 139, 97, ${lineAlpha.toFixed(3)})`;
+            const lineAlpha = (1 - dist / CONNECTION_RADIUS) * 0.36;
+            ctx.strokeStyle = `rgba(92, 72, 44, ${lineAlpha.toFixed(3)})`;
             ctx.beginPath();
             ctx.moveTo(a.x, a.y);
             ctx.lineTo(b.x, b.y);
@@ -279,15 +279,16 @@ export function ChampagneRippleEffect({
           }
         }
 
-        // Delicate luminous links reaching from nearby motes to the pointer
+        // Crisp bronze links reaching from nearby motes to the pointer
         if (pointer.active && pointer.glow > 0.05) {
           const dx = a.x - pointer.x;
           const dy = a.y - pointer.y;
           const distSq = dx * dx + dy * dy;
           if (distSq < CURSOR_LINK_RADIUS * CURSOR_LINK_RADIUS) {
             const dist = Math.sqrt(distSq);
-            const linkAlpha = (1 - dist / CURSOR_LINK_RADIUS) * 0.28 * pointer.glow;
-            ctx.strokeStyle = `rgba(165, 139, 97, ${linkAlpha.toFixed(3)})`;
+            const linkAlpha = (1 - dist / CURSOR_LINK_RADIUS) * 0.54 * pointer.glow;
+            ctx.lineWidth = 1.2;
+            ctx.strokeStyle = `rgba(74, 58, 38, ${linkAlpha.toFixed(3)})`;
             ctx.beginPath();
             ctx.moveTo(a.x, a.y);
             ctx.lineTo(pointer.x, pointer.y);
@@ -296,13 +297,13 @@ export function ChampagneRippleEffect({
         }
       }
 
-      // Draw champagne dust motes
+      // Draw dark bronze & antique-gold dust motes
       for (const m of motes) {
-        const pulse = 0.82 + Math.sin(tick * 0.025 + m.phase * 2) * 0.18;
+        const pulse = 0.84 + Math.sin(tick * 0.025 + m.phase * 2) * 0.16;
         const r = m.baseRadius * pulse;
         ctx.fillStyle = m.gold
-          ? `rgba(165, 139, 97, ${(m.alpha * pulse).toFixed(3)})`
-          : `rgba(197, 167, 123, ${(m.alpha * 1.05 * pulse).toFixed(3)})`;
+          ? `rgba(108, 86, 52, ${(Math.min(1, m.alpha * pulse)).toFixed(3)})`
+          : `rgba(74, 58, 38, ${(Math.min(1, m.alpha * 0.96 * pulse)).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(m.x, m.y, r, 0, Math.PI * 2);
         ctx.fill();
@@ -311,28 +312,28 @@ export function ChampagneRippleEffect({
       // Expanding concentric crystal ripples on click / tap
       for (let i = ripples.length - 1; i >= 0; i -= 1) {
         const rip = ripples[i];
-        rip.radius += (rip.maxRadius - rip.radius) * 0.07 + 0.9;
-        rip.alpha *= 0.945;
-        if (rip.alpha < 0.012 || rip.radius >= rip.maxRadius) {
+        rip.radius += (rip.maxRadius - rip.radius) * 0.068 + 0.9;
+        rip.alpha *= 0.952;
+        if (rip.alpha < 0.015 || rip.radius >= rip.maxRadius) {
           ripples.splice(i, 1);
           continue;
         }
-        ctx.strokeStyle = `rgba(165, 139, 97, ${rip.alpha.toFixed(3)})`;
-        ctx.lineWidth = 1.25;
+        ctx.strokeStyle = `rgba(74, 58, 38, ${rip.alpha.toFixed(3)})`;
+        ctx.lineWidth = 1.7;
         ctx.beginPath();
         ctx.arc(rip.x, rip.y, rip.radius, 0, Math.PI * 2);
         ctx.stroke();
 
         if (rip.radius > 20) {
-          ctx.strokeStyle = `rgba(214, 195, 160, ${(rip.alpha * 0.65).toFixed(3)})`;
-          ctx.lineWidth = 0.9;
+          ctx.strokeStyle = `rgba(108, 86, 52, ${(rip.alpha * 0.75).toFixed(3)})`;
+          ctx.lineWidth = 1.15;
           ctx.beginPath();
           ctx.arc(rip.x, rip.y, rip.radius * 0.64, 0, Math.PI * 2);
           ctx.stroke();
         }
       }
 
-      // Golden burst sparks radiating from click / tap
+      // Deep bronze burst sparks radiating from click / tap
       for (let i = sparks.length - 1; i >= 0; i -= 1) {
         const sp = sparks[i];
         sp.life += 1;
@@ -345,7 +346,7 @@ export function ChampagneRippleEffect({
           continue;
         }
         const fade = 1 - sp.life / sp.maxLife;
-        ctx.fillStyle = `rgba(165, 139, 97, ${(fade * 0.72).toFixed(3)})`;
+        ctx.fillStyle = `rgba(74, 58, 38, ${(fade * 0.9).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(sp.x, sp.y, sp.radius * (0.6 + fade * 0.4), 0, Math.PI * 2);
         ctx.fill();
